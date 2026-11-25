@@ -1,0 +1,154 @@
+"""The analyst's command line for the sample merchant's disputes.
+
+chargeresolve disputes                        the merchant's disputes and their latest runs
+chargeresolve run <dispute_id>                runs a new draft to approval and shows it
+chargeresolve decide <dispute_id> approve     submits the draft awaiting approval
+chargeresolve decide <dispute_id> drop        drops it; a later run starts a fresh draft
+chargeresolve decide <dispute_id> edit --file <fields.json>
+                                              changes fields, then submits; the file maps
+                                              field names to {"text", "sources"}
+
+Traces go to the local OpenTelemetry collector when it is running (port 4328), as for the
+services `make run-*` starts.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from typing import Any
+
+import chargeresolve_telemetry as telemetry
+from chargeresolve_agents.rounds import RoundRefused, RunView
+from chargeresolve_agents.wiring import Wired, wired
+
+COLLECTOR = ("localhost", 4328)
+Json = dict[str, Any]
+
+
+async def disputes(w: Wired) -> None:
+    listed = await w.systems.processor.call("list_disputes", {})
+    print(f"{'dispute':<9} {'reason':<22} {'amount':>9} {'status':<15} {'days':>4}  latest run")
+    for d in listed["disputes"]:
+        run = await w.rounds.latest(d["dispute_id"])
+        latest = f"{run.thread_id} {run.status}" if run else "-"
+        days = "" if d["days_left"] is None else str(d["days_left"])
+        print(
+            f"{d['dispute_id']:<9} {d['reason_code']:<22} {d['amount']:>9} "
+            f"{d['status']:<15} {days:>4}  {latest}"
+        )
+
+
+async def run(w: Wired, dispute_id: str) -> None:
+    view = await w.rounds.start_round(dispute_id)
+    _show_draft(view)
+
+
+async def decide(w: Wired, dispute_id: str, action: str, file: Path | None) -> None:
+    thread_id = await w.rounds.awaiting(dispute_id)
+    if thread_id is None:
+        latest = await w.rounds.latest(dispute_id)
+        if latest is not None and latest.status == "submitted":
+            print(f"{dispute_id}: already submitted ({latest.thread_id}, {latest.outcome})")
+        else:
+            print(f"{dispute_id}: no run awaiting approval")
+        sys.exit(1)
+    fields: dict[str, Json] | None = None
+    if action == "edit":
+        if file is None:
+            sys.exit("edit needs --file <fields.json>")
+        fields = json.loads(file.read_text())
+        _check_fields(w, fields)
+    view = await w.rounds.resume_round(thread_id, action, fields)  # type: ignore[arg-type]
+    if view.status == "submitted":
+        print(f"{view.thread_id}: submitted; the issuer decided: {view.outcome}")
+    elif view.status == "dropped":
+        print(f"{view.thread_id}: dropped; nothing was submitted")
+    else:
+        submission = view.state.get("submission") or {}
+        refused, message = submission.get("refused"), submission.get("message")
+        print(f"{view.thread_id}: {view.status}: {refused}: {message}")
+
+
+def _show_draft(view: RunView) -> None:
+    state = view.state
+    print(f"{view.dispute_id} round {view.round}, run {view.run} (thread {view.thread_id})")
+    dispute = state.get("dispute", {})
+    print(
+        f"  {dispute.get('reason_code')}: {dispute.get('amount')}, order {dispute.get('order_id')}"
+    )
+    print(f"  agents: {', '.join(state.get('agents', []))}")
+    for failed in state.get("failed_agents", []):
+        print(f"  {failed}: stopped at its step limit, no evidence")
+    print("\nEvidence")
+    for item in state.get("evidence", []):
+        print(f"  [{item['agent']}] {item['source']}: {item['finding']}")
+    for item in state.get("dropped", []):
+        print(f"  (not counted: {item['source']} came back from no tool) {item['finding']}")
+    print("\nDraft")
+    for name, field in state.get("draft", {}).items():
+        print(f"  {name}  [{', '.join(field['sources'])}]")
+        print(f"    {field['text']}")
+    review = state.get("review", {})
+    verdict = "ok" if review.get("ok") else "not ok"
+    print(f"\nReview ({review.get('by')}, after {state.get('drafts')} draft(s)): {verdict}")
+    for fix in review.get("fixes", []):
+        print(f"  - {fix}")
+    print(f"\n{view.status.replace('_', ' ')}")
+
+
+def _check_fields(w: Wired, fields: Json) -> None:
+    schema = w.systems.processor.pins["submit_evidence"]["inputSchema"]
+    allowed = set(schema["$defs"]["Evidence"]["properties"])
+    unknown = sorted(set(fields) - allowed)
+    if unknown:
+        sys.exit(f"Not evidence fields: {unknown}; they are {sorted(allowed)}")
+    for name, field in fields.items():
+        if not isinstance(field, dict) or not str(field.get("text", "")).strip():
+            sys.exit(f"{name}: needs {{'text': ..., 'sources': [...]}}")
+
+
+def _collector_running() -> bool:
+    try:
+        socket.create_connection(COLLECTOR, timeout=0.2).close()
+    except OSError:
+        return False
+    return True
+
+
+async def _main(args: argparse.Namespace) -> None:
+    async with wired() as w:
+        try:
+            if args.command == "disputes":
+                await disputes(w)
+            elif args.command == "run":
+                await run(w, args.dispute_id)
+            else:
+                await decide(w, args.dispute_id, args.action, args.file)
+        except RoundRefused as exc:
+            print(f"{exc.code.replace('_', ' ')}: {exc.message}")
+            sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="chargeresolve", description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("disputes", help="the merchant's disputes")
+    run_parser = commands.add_parser("run", help="run a new draft to approval")
+    run_parser.add_argument("dispute_id")
+    decide_parser = commands.add_parser("decide", help="approve, edit, or drop the draft")
+    decide_parser.add_argument("dispute_id")
+    decide_parser.add_argument("action", choices=("approve", "edit", "drop"))
+    decide_parser.add_argument("--file", type=Path)
+    args = parser.parse_args()
+    if not os.environ.get(telemetry.ENDPOINT) and _collector_running():
+        os.environ[telemetry.ENDPOINT] = f"http://{COLLECTOR[0]}:{COLLECTOR[1]}"
+    telemetry.setup("chargeresolve-agents")
+    asyncio.run(_main(args))
+
+
+if __name__ == "__main__":
+    main()

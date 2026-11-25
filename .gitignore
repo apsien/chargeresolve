@@ -13,3 +13,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+
+# Eval runs (make evals); the baseline run is kept in evals/baselines/.
+evals/reports/

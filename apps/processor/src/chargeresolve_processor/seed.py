@@ -294,16 +294,12 @@ def load(engine: Engine, seeded: Seeded) -> None:
         conn.execute(schema.planted.insert(), seeded.planted)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--customers", type=int, default=500)
-    parser.add_argument("--orders", type=int, default=2000)
-    args = parser.parse_args()
-
+def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[Dataset, Seeded]:
+    """Replaces the store's and the processor's data with a fresh seed (also for the evals,
+    which read the planted facts it returns)."""
     now = datetime.now(UTC)
-    data = generate(STORE, seed=args.seed, now=now, customers=args.customers, orders=args.orders)
-    seeded = plant(data, random.Random(args.seed), now)
+    data = generate(STORE, seed=seed, now=now, customers=customers, orders=orders)
+    seeded = plant(data, random.Random(seed), now)
 
     store_url = StoreSettings().database_url
     store_seed.ensure_database(store_url)
@@ -316,7 +312,17 @@ def main() -> None:
     engine = create_engine(processor_url)
     load(engine, seeded)
     engine.dispose()
+    return data, seeded
 
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--customers", type=int, default=500)
+    parser.add_argument("--orders", type=int, default=2000)
+    args = parser.parse_args()
+
+    data, seeded = seed_all(args.seed, args.customers, args.orders)
     counts: dict[str, int] = {}
     for dispute in seeded.disputes:
         counts[dispute["reason_code"]] = counts.get(dispute["reason_code"], 0) + 1

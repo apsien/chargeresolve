@@ -12,8 +12,9 @@ CONFIG_DIR = Path(__file__).parents[3] / "config" / "gateway"
 def test_repository_config_loads() -> None:
     config = load_config(CONFIG_DIR / "routes.yaml", CONFIG_DIR / "pricing.yaml")
 
-    assert set(config.routes) == {"smoke"}
+    assert set(config.routes) == {"smoke", "supervisor", "evidence", "writer", "reviewer"}
     assert config.routes["smoke"].primary.model == "claude-haiku-5-5"
+    assert config.routes["writer"].primary.model == "claude-sonnet-5-5"
 
 
 def _write_routes(tmp_path: Path, route: dict[str, object]) -> Path:

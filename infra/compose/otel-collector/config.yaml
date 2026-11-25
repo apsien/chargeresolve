@@ -1,6 +1,8 @@
 # The OpenTelemetry Collector: one endpoint for the services' telemetry.
-# - The model calls (llm.call spans, masked by the gateway) go to Langfuse; other spans are
-#   dropped until there is somewhere to send them.
+# - Langfuse gets the spans marked as its observations (langfuse.observation.type): the
+#   dispute graph's rounds, agents, and tool calls, and the gateway's model calls (llm.call,
+#   masked by the gateway). Other spans (HTTP, database) are dropped until there is somewhere
+#   to send them.
 # - Metrics and logs are received and dropped (summarised in the collector's own log) until
 #   dashboards arrive.
 receivers:
@@ -13,11 +15,11 @@ receivers:
 
 processors:
   batch: {}
-  filter/llm-calls:
+  filter/observations:
     error_mode: ignore
     traces:
       span:
-        - name != "llm.call"
+        - attributes["langfuse.observation.type"] == nil
 
 exporters:
   otlphttp/langfuse:
@@ -33,7 +35,7 @@ service:
   pipelines:
     traces/langfuse:
       receivers: [otlp]
-      processors: [filter/llm-calls, batch]
+      processors: [filter/observations, batch]
       exporters: [otlphttp/langfuse]
     metrics:
       receivers: [otlp]

@@ -23,6 +23,8 @@ import httpx2
 import redis.asyncio as redis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from opentelemetry import propagate, trace
+from opentelemetry.context import Context
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -100,9 +102,12 @@ class CallRequest(BaseModel):
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
 
-    def context(self) -> CallContext:
+    def context(self, request: Request) -> CallContext:
         return CallContext(
-            tenant_id=self.tenant_id, conversation_id=self.conversation_id, trace_id=self.trace_id
+            tenant_id=self.tenant_id,
+            conversation_id=self.conversation_id,
+            trace_id=self.trace_id,
+            parent=_caller(request),
         )
 
 
@@ -227,7 +232,7 @@ def create_app(
     async def generate(body: GenerateRequest, request: Request) -> dict[str, Any] | JSONResponse:
         try:
             result = await request.app.state.executor.generate(
-                body.route, body.request, body.context()
+                body.route, body.request, body.context(request)
             )
         except GatewayError as exc:
             return _error_response(exc)
@@ -238,7 +243,7 @@ def create_app(
         body: GenerateRequest, request: Request
     ) -> StreamingResponse | JSONResponse:
         items: AsyncGenerator[StreamItem] = request.app.state.executor.stream(
-            body.route, body.request, body.context()
+            body.route, body.request, body.context(request)
         )
         # Read until the first event so failures before any output get a proper status code.
         first = await anext(items)
@@ -251,7 +256,9 @@ def create_app(
     async def embed(body: EmbedRequest, request: Request) -> dict[str, Any] | JSONResponse:
         embedder: CachedEmbedder = request.app.state.embedder
         try:
-            result = await embedder.embed(body.route, body.texts, body.input_type, body.context())
+            result = await embedder.embed(
+                body.route, body.texts, body.input_type, body.context(request)
+            )
         except GatewayError as exc:
             return _error_response(exc)
         return {
@@ -266,7 +273,7 @@ def create_app(
         executor: Executor = request.app.state.executor
         try:
             result = await executor.rerank(
-                body.route, body.query, body.documents, body.top_k, body.context()
+                body.route, body.query, body.documents, body.top_k, body.context(request)
             )
         except GatewayError as exc:
             return _error_response(exc)
@@ -284,6 +291,12 @@ async def _sse(first: StreamItem, rest: AsyncIterator[StreamItem]) -> AsyncItera
     yield _sse_item(first)
     async for item in rest:
         yield _sse_item(item)
+
+
+def _caller(request: Request) -> Context | None:
+    """The caller's trace context (W3C traceparent), when it sent one."""
+    context = propagate.extract(request.headers)
+    return context if trace.get_current_span(context).get_span_context().is_valid else None
 
 
 def _sse_item(item: StreamItem) -> str:

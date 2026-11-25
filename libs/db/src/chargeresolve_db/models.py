@@ -10,7 +10,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, MetaData, Numeric, String, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    MetaData,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -75,3 +84,27 @@ class Metering(Base):
     provider_request_id: Mapped[str | None]
     trace_id: Mapped[str | None]
     created_at: Mapped[datetime] = _created_at()
+
+
+class DisputeRun(Base):
+    """One run of the dispute graph: one round's draft, from the start to approval and its
+    submission, or until it is dropped. Each run has its own checkpoint thread
+    (`<dispute_id>:<run>`), so a new draft never picks up an earlier run's state. The
+    submission's idempotency key is `<dispute_id>:<round>`, so a round is submitted at most
+    once however many runs it takes.
+
+    status: running, awaiting_approval, submitted, dropped, or failed.
+    """
+
+    __tablename__ = "dispute_runs"
+    __table_args__ = (UniqueConstraint("tenant_id", "dispute_id", "run"),)
+
+    thread_id: Mapped[str] = mapped_column(String, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"))
+    dispute_id: Mapped[str]
+    round: Mapped[int]
+    run: Mapped[int]
+    status: Mapped[str]
+    outcome: Mapped[str | None]  # the issuer's decision once submitted: won or lost
+    created_at: Mapped[datetime] = _created_at()
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
