@@ -1,0 +1,19 @@
+# Model gateway routes. Callers name a route; the gateway picks the model.
+#
+# kind: generate (the default; Claude), embed, or rerank (Voyage AI; none yet).
+#
+# Each target is tried up to max_attempts times (retryable errors only), then the next
+# fallback. The first fallback of each generate route is the same model on Bedrock, used only
+# where the gateway has a Bedrock region (BEDROCK_REGION); elsewhere it is skipped.
+#
+# timeout_s applies to each attempt. For streams, ttft_timeout_s bounds the wait for the
+# first content delta; until then a failed attempt can still be retried or fall back.
+
+routes:
+  # A short call to check the gateway end to end (make smoke-llm).
+  smoke:
+    primary: { platform: anthropic, model: claude-haiku-5-5, effort: low }
+    fallbacks:
+      - { platform: bedrock, model: claude-haiku-5-5, effort: low }
+    timeout_s: 30
+    max_tokens: 256

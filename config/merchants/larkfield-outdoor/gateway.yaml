@@ -1,0 +1,10 @@
+# The model gateway's settings for this merchant; the gateway serves only merchants with this
+# file. Budgets are in US dollars per UTC day and calendar month: past soft_usd a warning is
+# logged; at hard_usd calls are refused until the period ends. Spend is read from the
+# metering table.
+budgets:
+  daily: {soft_usd: 2, hard_usd: 5}
+  monthly: {hard_usd: 30}
+calls_per_minute: 600
+# routes: replaces default routes (config/gateway/routes.yaml) for this merchant, for example
+#   writer: {primary: {platform: anthropic, model: claude-sonnet-5, effort: medium}, timeout_s: 30, max_tokens: 4096}
