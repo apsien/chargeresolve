@@ -1,0 +1,706 @@
+{
+  "note": "The reviewed copy of the server's MCP tools (make mcp-pin). Review changes.",
+  "server": "processor",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Accepts a dispute: the merchant doesn't contest it and the customer keeps the money.",
+      "inputSchema": {
+        "properties": {
+          "dispute_id": {
+            "description": "The dispute's id, e.g. dp_0001.",
+            "title": "Dispute Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id"
+        ],
+        "title": "accept_disputeArguments",
+        "type": "object"
+      },
+      "name": "accept_dispute",
+      "outputSchema": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "charge_id": {
+            "title": "Charge Id",
+            "type": "string"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "decided_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided On"
+          },
+          "dispute_id": {
+            "title": "Dispute Id",
+            "type": "string"
+          },
+          "evidence_due_by": {
+            "title": "Evidence Due By",
+            "type": "string"
+          },
+          "opened_on": {
+            "title": "Opened On",
+            "type": "string"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "status",
+          "reason_code",
+          "reason",
+          "amount",
+          "charge_id",
+          "order_id",
+          "opened_on",
+          "evidence_due_by",
+          "days_left",
+          "decided_on"
+        ],
+        "title": "DisputeView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A charge: amount and refunds, the card's brand, last four digits, and fingerprint, the billing address and CVC checks, and the other charges on the same card with whether each was disputed. Never a full card number.",
+      "inputSchema": {
+        "properties": {
+          "charge_id": {
+            "description": "The charge's id, e.g. ch_LO-100123 (the charge for order LO-100123).",
+            "title": "Charge Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "charge_id"
+        ],
+        "title": "get_chargeArguments",
+        "type": "object"
+      },
+      "name": "get_charge",
+      "outputSchema": {
+        "$defs": {
+          "ChargeSummary": {
+            "properties": {
+              "amount": {
+                "title": "Amount",
+                "type": "string"
+              },
+              "charge_id": {
+                "title": "Charge Id",
+                "type": "string"
+              },
+              "charged_on": {
+                "title": "Charged On",
+                "type": "string"
+              },
+              "disputed": {
+                "title": "Disputed",
+                "type": "boolean"
+              },
+              "order_id": {
+                "title": "Order Id",
+                "type": "string"
+              },
+              "refunded": {
+                "title": "Refunded",
+                "type": "string"
+              }
+            },
+            "required": [
+              "charge_id",
+              "order_id",
+              "amount",
+              "refunded",
+              "charged_on",
+              "disputed"
+            ],
+            "title": "ChargeSummary",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "address_check": {
+            "title": "Address Check",
+            "type": "string"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "card_brand": {
+            "title": "Card Brand",
+            "type": "string"
+          },
+          "card_fingerprint": {
+            "title": "Card Fingerprint",
+            "type": "string"
+          },
+          "card_last4": {
+            "title": "Card Last4",
+            "type": "string"
+          },
+          "charge_id": {
+            "title": "Charge Id",
+            "type": "string"
+          },
+          "charged_on": {
+            "title": "Charged On",
+            "type": "string"
+          },
+          "cvc_check": {
+            "title": "Cvc Check",
+            "type": "string"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "other_charges_same_card": {
+            "items": {
+              "$ref": "#/$defs/ChargeSummary"
+            },
+            "title": "Other Charges Same Card",
+            "type": "array"
+          },
+          "refunded": {
+            "title": "Refunded",
+            "type": "string"
+          }
+        },
+        "required": [
+          "charge_id",
+          "order_id",
+          "amount",
+          "refunded",
+          "charged_on",
+          "card_brand",
+          "card_last4",
+          "card_fingerprint",
+          "address_check",
+          "cvc_check",
+          "other_charges_same_card"
+        ],
+        "title": "ChargeView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A dispute: why the customer disputed the charge (reason code), the amount, the charge and order it is for, its status, and the days left to submit evidence.",
+      "inputSchema": {
+        "properties": {
+          "dispute_id": {
+            "description": "The dispute's id, e.g. dp_0001.",
+            "title": "Dispute Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id"
+        ],
+        "title": "get_disputeArguments",
+        "type": "object"
+      },
+      "name": "get_dispute",
+      "outputSchema": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "charge_id": {
+            "title": "Charge Id",
+            "type": "string"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "decided_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided On"
+          },
+          "dispute_id": {
+            "title": "Dispute Id",
+            "type": "string"
+          },
+          "evidence_due_by": {
+            "title": "Evidence Due By",
+            "type": "string"
+          },
+          "opened_on": {
+            "title": "Opened On",
+            "type": "string"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "status",
+          "reason_code",
+          "reason",
+          "amount",
+          "charge_id",
+          "order_id",
+          "opened_on",
+          "evidence_due_by",
+          "days_left",
+          "decided_on"
+        ],
+        "title": "DisputeView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "The merchant's disputes, oldest first: reason code, amount, status, and the deadline for evidence. Only those opened after created_after, when given.",
+      "inputSchema": {
+        "properties": {
+          "created_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An ISO date-time, e.g. 2026-11-20T00:00:00Z.",
+            "title": "Created After"
+          }
+        },
+        "title": "list_disputesArguments",
+        "type": "object"
+      },
+      "name": "list_disputes",
+      "outputSchema": {
+        "$defs": {
+          "DisputeView": {
+            "properties": {
+              "amount": {
+                "title": "Amount",
+                "type": "string"
+              },
+              "charge_id": {
+                "title": "Charge Id",
+                "type": "string"
+              },
+              "days_left": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Days Left"
+              },
+              "decided_on": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Decided On"
+              },
+              "dispute_id": {
+                "title": "Dispute Id",
+                "type": "string"
+              },
+              "evidence_due_by": {
+                "title": "Evidence Due By",
+                "type": "string"
+              },
+              "opened_on": {
+                "title": "Opened On",
+                "type": "string"
+              },
+              "order_id": {
+                "title": "Order Id",
+                "type": "string"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              },
+              "reason_code": {
+                "title": "Reason Code",
+                "type": "string"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "dispute_id",
+              "status",
+              "reason_code",
+              "reason",
+              "amount",
+              "charge_id",
+              "order_id",
+              "opened_on",
+              "evidence_due_by",
+              "days_left",
+              "decided_on"
+            ],
+            "title": "DisputeView",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "checked_on": {
+            "title": "Checked On",
+            "type": "string"
+          },
+          "disputes": {
+            "items": {
+              "$ref": "#/$defs/DisputeView"
+            },
+            "title": "Disputes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_on",
+          "disputes"
+        ],
+        "title": "DisputeList",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Submits the evidence for a dispute, once; the issuer decides it and the dispute comes back won or lost. Each field is text with the sources it rests on. Repeating the same key with the same evidence returns the first result; a different key or different evidence is refused.",
+      "inputSchema": {
+        "$defs": {
+          "Evidence": {
+            "additionalProperties": false,
+            "description": "The evidence fields a response can fill; each is optional.",
+            "properties": {
+              "customer_communication": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "product_description": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "refund_policy": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "refund_refusal_explanation": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "shipping_address": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "shipping_carrier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "shipping_date": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "shipping_tracking_number": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "uncategorized_text": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "title": "Evidence",
+            "type": "object"
+          },
+          "EvidenceField": {
+            "additionalProperties": false,
+            "properties": {
+              "sources": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "title": "Sources",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 20000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "title": "EvidenceField",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "dispute_id": {
+            "description": "The dispute's id, e.g. dp_0001.",
+            "title": "Dispute Id",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "idempotency_key": {
+            "description": "A key for this submission, e.g. dp_0001:1.",
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "evidence",
+          "idempotency_key"
+        ],
+        "title": "submit_evidenceArguments",
+        "type": "object"
+      },
+      "name": "submit_evidence",
+      "outputSchema": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "charge_id": {
+            "title": "Charge Id",
+            "type": "string"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "decided_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided On"
+          },
+          "dispute_id": {
+            "title": "Dispute Id",
+            "type": "string"
+          },
+          "evidence_due_by": {
+            "title": "Evidence Due By",
+            "type": "string"
+          },
+          "opened_on": {
+            "title": "Opened On",
+            "type": "string"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "status",
+          "reason_code",
+          "reason",
+          "amount",
+          "charge_id",
+          "order_id",
+          "opened_on",
+          "evidence_due_by",
+          "days_left",
+          "decided_on"
+        ],
+        "title": "DisputeView",
+        "type": "object"
+      }
+    }
+  ]
+}

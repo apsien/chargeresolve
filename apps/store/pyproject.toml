@@ -1,0 +1,26 @@
+[project]
+name = "chargeresolve-store"
+version = "0.1.0"
+description = "The simulated store: orders, customers, products, shipments, refunds, returns (synthetic data), and its MCP server"
+requires-python = ">=3.12"
+dependencies = [
+    "faker",
+    "fastapi",
+    "mcp>=2.3.0",
+    "psycopg[binary]",
+    "pydantic-settings",
+    "pyyaml",
+    "chargeresolve-telemetry",
+    "sqlalchemy",
+    "uvicorn[standard]",
+]
+
+[tool.uv.sources]
+chargeresolve-telemetry = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chargeresolve_store"]

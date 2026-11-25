@@ -1,0 +1,45 @@
+# The OpenTelemetry Collector: one endpoint for the services' telemetry.
+# - The model calls (llm.call spans, masked by the gateway) go to Langfuse; other spans are
+#   dropped until there is somewhere to send them.
+# - Metrics and logs are received and dropped (summarised in the collector's own log) until
+#   dashboards arrive.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+  filter/llm-calls:
+    error_mode: ignore
+    traces:
+      span:
+        - name != "llm.call"
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      # Basic auth with the local project's keys (pk-lf-local:sk-lf-local; docker-compose.yml).
+      Authorization: Basic cGstbGYtbG9jYWw6c2stbGYtbG9jYWw=
+      x-langfuse-ingestion-version: "4"
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces/langfuse:
+      receivers: [otlp]
+      processors: [filter/llm-calls, batch]
+      exporters: [otlphttp/langfuse]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

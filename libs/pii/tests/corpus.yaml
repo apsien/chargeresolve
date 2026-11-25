@@ -1,0 +1,129 @@
+# Test set for PII.
+# Prohibited data: `prohibited`: each value must be gone from the text, replaced by its kind's
+# placeholder. `allowed`: text that must stay as it is. The card numbers are the networks'
+# published test numbers, or made up to pass the Luhn check.
+# Personal data: `personal`: each value must be masked ([EMAIL], [PHONE]) and tokenized.
+# `not_personal`: text that must stay as it is. Phone numbers use 555-01xx, kept for fiction.
+
+prohibited:
+  # Card numbers: networks, lengths, and how people type them.
+  - {text: "My card is 4111 1111 1111 1111.", values: ["4111 1111 1111 1111"], kind: card}
+  - {text: "charge 4012888888881881 please", values: ["4012888888881881"], kind: card}
+  - {text: "Visa 4222222222222 was charged twice", values: ["4222222222222"], kind: card}
+  - {text: "Mastercard 5555-5555-5555-4444", values: ["5555-5555-5555-4444"], kind: card}
+  - {text: "it's 5105 1051 0510 5100", values: ["5105 1051 0510 5100"], kind: card}
+  - {text: "my new card 2223003122003222 works", values: ["2223003122003222"], kind: card}
+  - {text: "Amex 3782 822463 10005", values: ["3782 822463 10005"], kind: card}
+  - {text: "Amex: 371449635398431", values: ["371449635398431"], kind: card}
+  - {text: "Discover card 6011111111111117 exp 04/28", values: ["6011111111111117"], kind: card}
+  - {text: "6011-0009-9013-9424 is the card I used", values: ["6011-0009-9013-9424"], kind: card}
+  - {text: "Diners 3056 930902 5904", values: ["3056 930902 5904"], kind: card}
+  - {text: "card no. 38520000023237", values: ["38520000023237"], kind: card}
+  - {text: "JCB 3530 1113 3330 0000", values: ["3530 1113 3330 0000"], kind: card}
+  - {text: "3566002020360505.", values: ["3566002020360505"], kind: card}
+  - {text: "UnionPay 6200000000000005", values: ["6200000000000005"], kind: card}
+  - {text: "Maestro 6759 6498 2643 8453", values: ["6759 6498 2643 8453"], kind: card}
+  - {text: "19 digits: 6011000000000000001", values: ["6011000000000000001"], kind: card}
+  - {text: "card(4111111111111111)", values: ["4111111111111111"], kind: card}
+  - {text: "Refund to 4111111111111111 and 5555555555554444", values: ["4111111111111111", "5555555555554444"], kind: card}
+  # Security codes, with or without the word.
+  - {text: "card 4111 1111 1111 1111 exp 12/27 cvv 123", values: ["4111 1111 1111 1111", "cvv 123"], kind: card}
+  - {text: "4111111111111111 12/27 123", values: ["4111111111111111", "12/27 123"], kind: card}
+  - {text: "4111 1111 1111 1111, exp 12/2027, 4321.", values: ["4111 1111 1111 1111", "4321"], kind: card}
+  - {text: "the CVV is 987", values: ["987"], kind: card}
+  - {text: "security code: 0421", values: ["0421"], kind: card}
+  - {text: "CVC2 555", values: ["555"], kind: card}
+  # Social Security numbers.
+  - {text: "My SSN is 123-45-6789", values: ["123-45-6789"], kind: id}
+  - {text: "ssn 234567890", values: ["234567890"], kind: id}
+  - {text: "social security number: 345 67 8901", values: ["345 67 8901"], kind: id}
+  - {text: "it's 456-78-9012 if you need it", values: ["456-78-9012"], kind: id}
+  - {text: "Social Security No. 567-89-0123", values: ["567-89-0123"], kind: id}
+  # Passports and driver's licenses.
+  - {text: "passport number X12345678", values: ["X12345678"], kind: id}
+  - {text: "My passport is 987654321", values: ["987654321"], kind: id}
+  - {text: "driver's license D1234-56789", values: ["D1234-56789"], kind: id}
+  - {text: "drivers license #: F2551234", values: ["F2551234"], kind: id}
+  - {text: "Driving licence no. MORGA753116SM9IJ", values: ["MORGA753116SM9IJ"], kind: id}
+  # Passwords.
+  - {text: "my password is hunter2", values: ["hunter2"], kind: password}
+  - {text: "Password: Tr0ub4dor&3", values: ["Tr0ub4dor&3"], kind: password}
+  - {text: "pw: S3cret#", values: ["S3cret#"], kind: password}
+  - {text: "the password was sunshine.", values: ["sunshine"], kind: password}
+  - {text: "my account password is \"correcthorse\"", values: ["correcthorse"], kind: password}
+  - {text: "passcode=4455aa", values: ["4455aa"], kind: password}
+  - {text: "PASSWORD IS LetMeIn99", values: ["LetMeIn99"], kind: password}
+
+allowed:
+  - "Where is my order EO-101631?"
+  - "Order EH-100245 arrived damaged"
+  - "USPS tracking 9400140222447915148438"
+  - "FedEx 443225122048 hasn't moved"
+  - "UPS 1ZDMBYHNZ7LRVL1CK2"
+  - "Call me at (415) 555-0132"
+  - "my number is +1 415 555 0132"
+  - "415-555-0132"
+  - "The tent cost $1,299.99"
+  - "Refund $120.00 please"
+  - "It was delivered on 2026-11-20"
+  - "on 11/20/2026 at 3:45 pm"
+  - "My code is 482913"
+  - "482913"
+  - "ZIP 94107"
+  - "1234567890123 is not a card"
+  - "I forgot my password"
+  - "my password is wrong"
+  - "My password is not working, can you reset it?"
+  - "the password reset email never came"
+  - "I need a passport cover for my trip"
+  - "Do you ship to my driver's license address?"
+  - "Item SKU EO-TNT-0105, quantity 2"
+  - "4 tents and 3 sleeping bags"
+  - "Order total 249.95, tax 21.87"
+  - "I have 2 orders: EO-100002 and EO-100003"
+
+personal:
+  # Emails.
+  - {text: "my email is jane.doe@example.com", values: ["jane.doe@example.com"], kind: email}
+  - {text: "Send it to John_Smith+orders@Mail.Example.co.uk please", values: ["John_Smith+orders@Mail.Example.co.uk"], kind: email}
+  - {text: "email: a.b-c@sub.example.org.", values: ["a.b-c@sub.example.org"], kind: email}
+  - {text: "(contact: maria@example.io)", values: ["maria@example.io"], kind: email}
+  - {text: "<sam.lee@example.net>", values: ["sam.lee@example.net"], kind: email}
+  - {text: "it's priya.k@example.com, not priya@example.com", values: ["priya.k@example.com", "priya@example.com"], kind: email}
+  - {text: "Order EO-101631, email ALEX.R@EXAMPLE.COM", values: ["ALEX.R@EXAMPLE.COM"], kind: email}
+  # Phone numbers: US formats.
+  - {text: "Call me at (415) 555-0132", values: ["(415) 555-0132"], kind: phone}
+  - {text: "my number is +1 415 555 0133", values: ["+1 415 555 0133"], kind: phone}
+  - {text: "415-555-0134", values: ["415-555-0134"], kind: phone}
+  - {text: "text 415.555.0135 after 5", values: ["415.555.0135"], kind: phone}
+  - {text: "phone: 4155550136", values: ["4155550136"], kind: phone}
+  - {text: "phone 14155550137", values: ["14155550137"], kind: phone}
+  - {text: "+1-415-555-0138 is my cell", values: ["+1-415-555-0138"], kind: phone}
+  - {text: "(415)555-0139, evenings", values: ["(415)555-0139"], kind: phone}
+  - {text: "1 (415) 555-0140", values: ["1 (415) 555-0140"], kind: phone}
+  # Phone numbers: international, from the "+".
+  - {text: "UK: +44 20 7946 0958", values: ["+44 20 7946 0958"], kind: phone}
+  - {text: "WhatsApp +919876543210", values: ["+919876543210"], kind: phone}
+  - {text: "Berlin office +49 30 901820", values: ["+49 30 901820"], kind: phone}
+  - {text: "+61 (2) 9876-5432 is the number", values: ["+61 (2) 9876-5432"], kind: phone}
+
+not_personal:
+  - "Where is my order EO-101631?"
+  - "I have 2 orders: EO-100002 and EO-100003"
+  - "FedEx 443225122048 hasn't moved"
+  - "USPS tracking 9400140222447915148438"
+  - "UPS 1ZDMBYHNZ7LRVL1CK2"
+  - "It was delivered on 2026-11-20"
+  - "on 11/20/2026 at 3:45 pm"
+  - "My code is 482913"
+  - "The tent cost $1,299.99"
+  - "Order total 249.95, tax 21.87"
+  - "ZIP 94107-1234"
+  - "Item SKU EO-TNT-0105, quantity 2"
+  - "1234567890123 is a 13-digit number"
+  - "See help.larkfield-outdoor.example/returns"
+  - "@larkfield on social media"
+  - "version 1.2.3 of the app"
+  - "Charge my card [REDACTED_CARD]"
+  - "I got +5 points"
+  - "between 9 and 5, Monday to Friday"

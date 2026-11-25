@@ -1,0 +1,87 @@
+[project]
+name = "chargeresolve"
+version = "0.1.0"
+description = "ChargeResolve: AI agents that answer an online store's card disputes"
+requires-python = ">=3.12"
+dependencies = [
+    "chargeresolve-adapters",
+    "chargeresolve-db",
+    "chargeresolve-domain",
+    "chargeresolve-gateway",
+    "chargeresolve-pii",
+    "chargeresolve-processor",
+    "chargeresolve-store",
+    "chargeresolve-telemetry",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/*", "libs/*"]
+
+[tool.uv.sources]
+chargeresolve-adapters = { workspace = true }
+chargeresolve-db = { workspace = true }
+chargeresolve-domain = { workspace = true }
+chargeresolve-gateway = { workspace = true }
+chargeresolve-pii = { workspace = true }
+chargeresolve-processor = { workspace = true }
+chargeresolve-store = { workspace = true }
+chargeresolve-telemetry = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "mypy",
+    "pytest",
+    "pytest-timeout",
+    "ruff",
+    "types-pyyaml",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "chargeresolve_adapters",
+    "chargeresolve_db",
+    "chargeresolve_domain",
+    "chargeresolve_gateway",
+    "chargeresolve_pii",
+    "chargeresolve_processor",
+    "chargeresolve_store",
+    "chargeresolve_telemetry",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+packages = [
+    "chargeresolve_adapters",
+    "chargeresolve_db",
+    "chargeresolve_domain",
+    "chargeresolve_gateway",
+    "chargeresolve_pii",
+    "chargeresolve_processor",
+    "chargeresolve_store",
+    "chargeresolve_telemetry",
+]
+
+# jsonschema (from mcp) has no type hints of its own; its stubs would be another dependency.
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["apps", "libs"]
+addopts = "--import-mode=importlib"
+# Shared test helpers that test modules import directly.
+pythonpath = ["apps/gateway/tests"]

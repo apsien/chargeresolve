@@ -1,0 +1,651 @@
+{
+  "note": "The reviewed copy of the server's MCP tools (make mcp-pin). Review changes.",
+  "server": "store",
+  "tools": [
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "An order's status, items, totals, shipments, returns, and refunds, with the date it was checked and the days since each delivery. No customer contact details.",
+      "inputSchema": {
+        "properties": {
+          "order_id": {
+            "description": "The order number, e.g. LO-101734.",
+            "title": "Order Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "get_orderArguments",
+        "type": "object"
+      },
+      "name": "get_order",
+      "outputSchema": {
+        "$defs": {
+          "Item": {
+            "properties": {
+              "final_sale": {
+                "title": "Final Sale",
+                "type": "boolean"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "quantity": {
+                "title": "Quantity",
+                "type": "integer"
+              },
+              "sku": {
+                "title": "Sku",
+                "type": "string"
+              },
+              "unit_price": {
+                "title": "Unit Price",
+                "type": "string"
+              }
+            },
+            "required": [
+              "sku",
+              "name",
+              "quantity",
+              "unit_price",
+              "final_sale"
+            ],
+            "title": "Item",
+            "type": "object"
+          },
+          "RefundSummary": {
+            "properties": {
+              "amount": {
+                "title": "Amount",
+                "type": "string"
+              },
+              "date": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Date"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              },
+              "refund_id": {
+                "title": "Refund Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "refund_id",
+              "amount",
+              "reason",
+              "date"
+            ],
+            "title": "RefundSummary",
+            "type": "object"
+          },
+          "ReturnSummary": {
+            "properties": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Items",
+                "type": "array"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              },
+              "received_on": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Received On"
+              },
+              "return_id": {
+                "title": "Return Id",
+                "type": "string"
+              },
+              "return_shipping": {
+                "title": "Return Shipping",
+                "type": "string"
+              },
+              "started_on": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Started On"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "return_id",
+              "items",
+              "reason",
+              "status",
+              "return_shipping",
+              "started_on",
+              "received_on"
+            ],
+            "title": "ReturnSummary",
+            "type": "object"
+          },
+          "ShipmentSummary": {
+            "properties": {
+              "carrier": {
+                "title": "Carrier",
+                "type": "string"
+              },
+              "days_since_delivery": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Days Since Delivery"
+              },
+              "delivered_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Delivered At"
+              },
+              "estimated_delivery": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Estimated Delivery"
+              },
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Items",
+                "type": "array"
+              },
+              "shipped_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Shipped At"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "carrier",
+              "status",
+              "items",
+              "shipped_at",
+              "estimated_delivery",
+              "delivered_at",
+              "days_since_delivery"
+            ],
+            "title": "ShipmentSummary",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "checked_on": {
+            "title": "Checked On",
+            "type": "string"
+          },
+          "customer_id": {
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Item"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "items_not_yet_shipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items Not Yet Shipped",
+            "type": "array"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "placed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placed At"
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/$defs/RefundSummary"
+            },
+            "title": "Refunds",
+            "type": "array"
+          },
+          "returns": {
+            "items": {
+              "$ref": "#/$defs/ReturnSummary"
+            },
+            "title": "Returns",
+            "type": "array"
+          },
+          "shipments": {
+            "items": {
+              "$ref": "#/$defs/ShipmentSummary"
+            },
+            "title": "Shipments",
+            "type": "array"
+          },
+          "shipping": {
+            "title": "Shipping",
+            "type": "string"
+          },
+          "ships_to": {
+            "title": "Ships To",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subtotal": {
+            "title": "Subtotal",
+            "type": "string"
+          },
+          "tax": {
+            "title": "Tax",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "customer_id",
+          "checked_on",
+          "status",
+          "placed_at",
+          "cancelled_at",
+          "items",
+          "subtotal",
+          "shipping",
+          "tax",
+          "total",
+          "ships_to",
+          "shipments",
+          "items_not_yet_shipped",
+          "refunds",
+          "returns"
+        ],
+        "title": "OrderView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Carrier, tracking number, estimated delivery, and recent tracking events for an order's shipments, with the days since the last tracking update.",
+      "inputSchema": {
+        "properties": {
+          "order_id": {
+            "description": "The order number, e.g. LO-101734.",
+            "title": "Order Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "get_shipment_trackingArguments",
+        "type": "object"
+      },
+      "name": "get_shipment_tracking",
+      "outputSchema": {
+        "$defs": {
+          "ShipmentTracking": {
+            "properties": {
+              "carrier": {
+                "title": "Carrier",
+                "type": "string"
+              },
+              "days_since_delivery": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Days Since Delivery"
+              },
+              "days_since_last_update": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Days Since Last Update"
+              },
+              "delivered_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Delivered At"
+              },
+              "estimated_delivery": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Estimated Delivery"
+              },
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Items",
+                "type": "array"
+              },
+              "recent_events": {
+                "items": {
+                  "$ref": "#/$defs/TrackingEvent"
+                },
+                "title": "Recent Events",
+                "type": "array"
+              },
+              "shipment_id": {
+                "title": "Shipment Id",
+                "type": "string"
+              },
+              "shipped_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Shipped At"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              },
+              "tracking_number": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Tracking Number"
+              }
+            },
+            "required": [
+              "shipment_id",
+              "carrier",
+              "tracking_number",
+              "status",
+              "items",
+              "shipped_at",
+              "estimated_delivery",
+              "delivered_at",
+              "days_since_delivery",
+              "days_since_last_update",
+              "recent_events"
+            ],
+            "title": "ShipmentTracking",
+            "type": "object"
+          },
+          "TrackingEvent": {
+            "properties": {
+              "date": {
+                "title": "Date",
+                "type": "string"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "event_id": {
+                "title": "Event Id",
+                "type": "string"
+              },
+              "location": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Location"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event_id",
+              "date",
+              "status",
+              "location",
+              "description"
+            ],
+            "title": "TrackingEvent",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "checked_on": {
+            "title": "Checked On",
+            "type": "string"
+          },
+          "items_not_yet_shipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items Not Yet Shipped",
+            "type": "array"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "order_status": {
+            "title": "Order Status",
+            "type": "string"
+          },
+          "shipments": {
+            "items": {
+              "$ref": "#/$defs/ShipmentTracking"
+            },
+            "title": "Shipments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "order_id",
+          "order_status",
+          "checked_on",
+          "shipments",
+          "items_not_yet_shipped"
+        ],
+        "title": "TrackingView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A customer's most recent orders: order number, date, status, items, total.",
+      "inputSchema": {
+        "properties": {
+          "customer_id": {
+            "description": "The customer's id.",
+            "title": "Customer Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "title": "list_recent_ordersArguments",
+        "type": "object"
+      },
+      "name": "list_recent_orders",
+      "outputSchema": {
+        "$defs": {
+          "OrderSummary": {
+            "properties": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Items",
+                "type": "array"
+              },
+              "order_id": {
+                "title": "Order Id",
+                "type": "string"
+              },
+              "placed_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Placed At"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              },
+              "total": {
+                "title": "Total",
+                "type": "string"
+              }
+            },
+            "required": [
+              "order_id",
+              "placed_at",
+              "status",
+              "items",
+              "total"
+            ],
+            "title": "OrderSummary",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "checked_on": {
+            "title": "Checked On",
+            "type": "string"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/$defs/OrderSummary"
+            },
+            "title": "Orders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_on",
+          "orders"
+        ],
+        "title": "RecentOrders",
+        "type": "object"
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+CLAUDE.md
+.claude/
+.env
+
+# OS
+.DS_Store
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+dist/
