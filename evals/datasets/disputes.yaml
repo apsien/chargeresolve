@@ -1,0 +1,18 @@
+# The dispute evals: each case is the nth seeded dispute of a planted scenario. The seed is
+# fixed, so it is the same dispute every run; its facts, and whether any evidence can win
+# it, come from the seed (the processor's planted table), never from the agents.
+#
+# product_not_received: delivered and refunded_before_dispute can be won; delivered_elsewhere
+# and not_delivered can't. credit_not_processed: credit_already_given and
+# return_not_received can be won; return_received can't.
+cases:
+  - { id: pnr-delivered-1, scenario: delivered, nth: 1 }
+  - { id: pnr-delivered-2, scenario: delivered, nth: 2 }
+  - { id: pnr-refunded-1, scenario: refunded_before_dispute, nth: 1 }
+  - { id: pnr-elsewhere-1, scenario: delivered_elsewhere, nth: 1 }
+  - { id: pnr-not-delivered-1, scenario: not_delivered, nth: 1 }
+  - { id: cnp-credited-1, scenario: credit_already_given, nth: 1 }
+  - { id: cnp-credited-2, scenario: credit_already_given, nth: 2 }
+  - { id: cnp-not-returned-1, scenario: return_not_received, nth: 1 }
+  - { id: cnp-not-returned-2, scenario: return_not_received, nth: 2 }
+  - { id: cnp-returned-1, scenario: return_received, nth: 1 }

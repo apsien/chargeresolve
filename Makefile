@@ -5,7 +5,7 @@ TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPOR
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor mcp-pin \
-	smoke-llm lint fmt typecheck test check
+	smoke-llm evals lint fmt typecheck test check
 
 install:
 	uv sync
@@ -36,6 +36,7 @@ migrate:
 seed: migrate
 	uv run python -m chargeresolve_db.merchants
 	uv run python -m chargeresolve_processor.seed $(if $(SEED),--seed $(SEED))
+	uv run python -m chargeresolve_agents.reset
 
 run-gateway:
 	$(TELEMETRY) uv run uvicorn chargeresolve_gateway.main:app --reload --port 8101
@@ -57,6 +58,11 @@ mcp-pin:
 # ANTHROPIC_API_KEY and GATEWAY_API_KEY in .env.
 smoke-llm:
 	uv run python -m chargeresolve_gateway.smoke
+
+# The dispute evals against the running services (model calls: about $0.50). Re-seeds.
+# BASELINE=write makes this run the baseline in evals/baselines/.
+evals:
+	uv run python -m chargeresolve_evals $(if $(BASELINE),--write-baseline)
 
 lint:
 	uv run ruff check .

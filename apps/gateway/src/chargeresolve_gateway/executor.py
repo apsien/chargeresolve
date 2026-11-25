@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from opentelemetry.context import Context
 from opentelemetry.trace import Span, StatusCode, use_span
 
 from chargeresolve_gateway.config import GatewayConfig, Route, RouteKind, Target, TenantSettings
@@ -61,6 +62,9 @@ class CallContext:
     tenant_id: str
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
+    # The caller's trace context, when it sent one: llm.call is its child, not the HTTP
+    # server span's, so in Langfuse each generation sits under the agent that made it.
+    parent: Context | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -388,6 +392,7 @@ class Executor:
         # A span per call, ended when it's metered; its trace is metered too.
         span = TRACER.start_span(
             "llm.call",
+            context=context.parent,
             attributes={
                 "route": route_name,
                 "kind": kind,

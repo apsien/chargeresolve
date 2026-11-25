@@ -1,0 +1,24 @@
+[project]
+name = "chargeresolve-evals"
+version = "0.1.0"
+description = "Dispute evals: the agents against a template response, on seeded disputes"
+requires-python = ">=3.12"
+dependencies = [
+    "chargeresolve-agents",
+    "chargeresolve-db",
+    "chargeresolve-processor",
+    "pyyaml",
+    "sqlalchemy",
+]
+
+[tool.uv.sources]
+chargeresolve-agents = { workspace = true }
+chargeresolve-db = { workspace = true }
+chargeresolve-processor = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chargeresolve_evals"]

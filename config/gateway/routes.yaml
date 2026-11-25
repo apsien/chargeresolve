@@ -17,3 +17,30 @@ routes:
       - { platform: bedrock, model: claude-haiku-5-5, effort: low }
     timeout_s: 30
     max_tokens: 256
+
+  # The dispute graph (apps/agents). The supervisor and the evidence agents read and pick;
+  # the writer and the reviewer write and check the response.
+  supervisor:
+    primary: { platform: anthropic, model: claude-haiku-5-5, effort: low }
+    fallbacks:
+      - { platform: bedrock, model: claude-haiku-5-5, effort: low }
+    timeout_s: 60
+    max_tokens: 2048
+  evidence:
+    primary: { platform: anthropic, model: claude-haiku-5-5, effort: low }
+    fallbacks:
+      - { platform: bedrock, model: claude-haiku-5-5, effort: low }
+    timeout_s: 60
+    max_tokens: 4096
+  writer:
+    primary: { platform: anthropic, model: claude-sonnet-5-5, effort: medium }
+    fallbacks:
+      - { platform: bedrock, model: claude-sonnet-5-5, effort: medium }
+    timeout_s: 120
+    max_tokens: 8192
+  reviewer:
+    primary: { platform: anthropic, model: claude-sonnet-5-5, effort: medium }
+    fallbacks:
+      - { platform: bedrock, model: claude-sonnet-5-5, effort: medium }
+    timeout_s: 120
+    max_tokens: 4096

@@ -1,0 +1,234 @@
+"""Test helpers for the graph: the store's and processor's tools as fakes (with the reviewed
+copies' names and descriptions), and a scripted chat model per route. No model is called."""
+
+import asyncio
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, ConfigDict
+
+from chargeresolve_adapters.mcp import ToolRefused, load_pins
+from chargeresolve_agents.graph import Systems
+
+Json = dict[str, Any]
+PINS = Path(__file__).parents[3] / "config" / "mcp"
+DISPUTE_ID, ORDER_ID, CHARGE_ID = "dp_0001", "LO-100123", "ch_LO-100123"
+TRACKING = "tracking:LO-100123-F1:6"
+
+
+class FakeServer:
+    """A server's pinned tools, answering from `answers` (tool -> arguments -> result)."""
+
+    def __init__(self, server: str, answers: dict[str, Callable[[Json], Json]]):
+        self._pins = load_pins(PINS / f"{server}.json")
+        self.answers = answers
+        self.calls: list[tuple[str, Json]] = []
+
+    @property
+    def pins(self) -> Mapping[str, Json]:
+        return self._pins
+
+    async def call(self, name: str, arguments: Json) -> Json:
+        self.calls.append((name, arguments))
+        return self.answers[name](arguments)
+
+    def called(self, name: str) -> list[Json]:
+        return [arguments for called, arguments in self.calls if called == name]
+
+
+def store() -> FakeServer:
+    return FakeServer(
+        "store",
+        {
+            "get_order": lambda a: {
+                "order_id": a["order_id"],
+                "customer_id": "cu_0042",
+                "status": "delivered",
+                "refunds": [],
+                "returns": [],
+            },
+            "get_shipment_tracking": lambda a: {
+                "order_id": a["order_id"],
+                "shipments": [
+                    {
+                        "shipment_id": f"{a['order_id']}-F1",
+                        "tracking_number": "1ZABC",
+                        "recent_events": [
+                            {"event_id": f"{a['order_id']}-F1:6", "status": "delivered"}
+                        ],
+                    }
+                ],
+            },
+            "list_recent_orders": lambda a: {"orders": [{"order_id": "LO-100001"}]},
+        },
+    )
+
+
+@dataclass
+class Processor:
+    """The processor's dispute: open until evidence is submitted, once per idempotency key
+    (a repeated key gets the first answer, as the processor does)."""
+
+    status: str = "needs_response"
+    submissions: dict[str, Json] = field(default_factory=dict)
+    server: FakeServer = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.server = FakeServer(
+            "processor",
+            {
+                "get_dispute": self._dispute,
+                "get_charge": lambda a: {
+                    "charge_id": a["charge_id"],
+                    "order_id": ORDER_ID,
+                    "address_check": "pass",
+                    "other_charges_same_card": [{"charge_id": "ch_LO-100001"}],
+                },
+                "submit_evidence": self._submit,
+            },
+        )
+
+    def _dispute(self, arguments: Json) -> Json:
+        if arguments["dispute_id"] != DISPUTE_ID:
+            raise ToolRefused("not_found", f"No dispute {arguments['dispute_id']}")
+        return {
+            "dispute_id": DISPUTE_ID,
+            "status": self.status,
+            "reason_code": "product_not_received",
+            "reason": "The customer says they didn't receive the order.",
+            "amount": "$84.00",
+            "charge_id": CHARGE_ID,
+            "order_id": ORDER_ID,
+            "opened_on": "2026-11-10",
+        }
+
+    def _submit(self, arguments: Json) -> Json:
+        key = arguments["idempotency_key"]
+        if key not in self.submissions:
+            if self.status != "needs_response":
+                raise ToolRefused("not_open", f"The dispute is {self.status}.")
+            self.submissions[key] = arguments["evidence"]
+            self.status = "won"
+        return {"dispute_id": DISPUTE_ID, "status": self.status}
+
+
+@dataclass
+class Script:
+    """What each route's model answers. Evidence agents call their tools first (all three
+    at once, or the barrier times out), then report their findings."""
+
+    agents: list[str] = field(default_factory=lambda: ["order", "shipping", "history"])
+    draft: list[Json] = field(
+        default_factory=lambda: [
+            {
+                "field": "shipping_tracking_number",
+                "text": "1ZABC, delivered.",
+                "sources": [TRACKING],
+            },
+            {"field": "product_description", "text": "A tent.", "sources": [f"order:{ORDER_ID}"]},
+        ]
+    )
+    reviews: list[Json] = field(default_factory=lambda: [{"ok": True, "fixes": []}])
+    parallel: int = 3  # evidence agents expected to run at once
+    calls: dict[str, int] = field(default_factory=dict)
+    _barrier: asyncio.Barrier | None = None
+
+    def systems(self, store_: FakeServer, processor: FakeServer) -> Systems:
+        return Systems(store=store_, processor=processor, model=self.model)
+
+    def model(self, route: str) -> "ScriptedModel":
+        return ScriptedModel(script=self, route=route)
+
+    async def answer(self, route: str, messages: list[BaseMessage]) -> AIMessage | Json:
+        self.calls[route] = self.calls.get(route, 0) + 1
+        if route == "supervisor":
+            return {"agents": self.agents}
+        if route == "writer":
+            return {"fields": self.draft}
+        if route == "reviewer":
+            return self.reviews.pop(0) if len(self.reviews) > 1 else self.reviews[0]
+        return await self._evidence(messages)
+
+    async def _evidence(self, messages: list[BaseMessage]) -> AIMessage:
+        system = next(m.text for m in messages if isinstance(m, SystemMessage))
+        agent = next(name for name, marker in MARKERS.items() if marker in system)
+        if not any(isinstance(m, ToolMessage) for m in messages):
+            if self._barrier is None:
+                self._barrier = asyncio.Barrier(self.parallel)
+            await asyncio.wait_for(self._barrier.wait(), timeout=2)
+            return AIMessage("", tool_calls=TOOL_CALLS[agent])
+        return AIMessage(json.dumps({"items": FINDINGS[agent]}))
+
+
+MARKERS = {
+    "order": "You look at the order:",
+    "shipping": "You look at the order's shipping",
+    "history": "You look at the customer's history",
+}
+TOOL_CALLS = {
+    "order": [{"name": "get_order", "args": {"order_id": ORDER_ID}, "id": "o1"}],
+    "shipping": [{"name": "get_shipment_tracking", "args": {"order_id": ORDER_ID}, "id": "s1"}],
+    "history": [{"name": "get_charge", "args": {"charge_id": CHARGE_ID}, "id": "h1"}],
+}
+FINDINGS = {
+    "order": [{"source": f"order:{ORDER_ID}", "finding": "Order delivered.", "tool": "get_order"}],
+    "shipping": [
+        {"source": TRACKING, "finding": "Delivered to Denver.", "tool": "get_shipment_tracking"}
+    ],
+    "history": [
+        {"source": "charge:ch_LO-100001", "finding": "Earlier charge.", "tool": "get_charge"},
+        # No tool returned this one: it doesn't count.
+        {"source": "refund:LO-999-R1", "finding": "A refund.", "tool": "get_charge"},
+    ],
+}
+
+
+class ScriptedModel(BaseChatModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    script: Script
+    route: str
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "ScriptedModel":  # type: ignore[override]
+        return self
+
+    def with_structured_output(  # type: ignore[override]
+        self, schema: type[BaseModel], **kwargs: Any
+    ) -> Runnable[LanguageModelInput, BaseModel]:
+        async def answer(value: LanguageModelInput) -> BaseModel:
+            messages = self._convert_input(value).to_messages()
+            return schema.model_validate(await self.script.answer(self.route, messages))
+
+        return RunnableLambda(answer)
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        raise NotImplementedError
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        answer = await self.script.answer(self.route, messages)
+        assert isinstance(answer, AIMessage)
+        return ChatResult(generations=[ChatGeneration(message=answer)])
