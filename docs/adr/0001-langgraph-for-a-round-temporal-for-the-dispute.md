@@ -30,3 +30,5 @@ waiting for a person to approve it.
   chase, not the graph's.
 - Each round is one trace (the round's span, continued by the decision), with the gateway's
   generations under the agents that made them.
+
+**Note:** the fix after step 1 changes thread ids to `<merchant>:<dispute_id>:run-<n>`, and idempotency keys to `<dispute_id>:round-<n>`; see `docs/DESIGN.md`, section 5.3.
