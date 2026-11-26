@@ -1,7 +1,8 @@
 """The graph of one round of a dispute: from the dispute to evidence submitted, with a
 person's approval in between.
 
-1. supervisor: reads the dispute and chooses the evidence agents its reason code needs.
+1. supervisor: reads the dispute and chooses the evidence agents to run. The reason code's
+   minimum set (config/rules/agents.yaml) always runs; the supervisor may add others.
 2. evidence agents, in parallel (order, shipping, history): each a tool-calling agent with
    its own tools and a limit of 8 steps, reporting evidence items. An item counts only if
    its source id came back from a tool the agent called (checked in code).
@@ -11,8 +12,10 @@ person's approval in between.
    most twice; after that the draft goes to approval with the reviewer's fixes.
 5. approval: an interrupt with the draft. The answer is approve, edit (changed fields),
    or drop.
-6. submit (code): submit_evidence with the idempotency key `<dispute_id>:<round>`, so a
-   round is submitted once however often this node runs.
+6. submit (code): first refuses if another run of this round submitted or may have
+   (`before_submit`, from the runs' records), and skips the call if the processor already
+   has this round's submission; then submit_evidence with the idempotency key
+   `<dispute_id>:round-<n>`, so a round is submitted once however often this node runs.
 
 Each node is a Langfuse observation (agent or chain) whose span carries ids and counts
 only, never tool results or model text; the gateway's generations nest under them.
@@ -20,15 +23,18 @@ only, never tool results or model text; the gateway's generations nest under the
 
 import json
 import operator
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
+import yaml
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ProviderStrategy
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
@@ -57,16 +63,32 @@ FieldName = Literal[
 ]
 MAX_STEPS = 8  # model calls per evidence agent
 MAX_DRAFTS = 3  # the first, and at most two sent back by the reviewer
+# Before submitting: (thread id, dispute id, idempotency key) -> a refusal, or None to go on.
+BeforeSubmit = Callable[[str, str, str], Awaitable[Json | None]]
 
 
 @dataclass(frozen=True)
 class Systems:
-    """What the graph works with: the store's and the processor's tools, and a chat model
-    per gateway route."""
+    """What the graph works with: the store's and the processor's tools, a chat model per
+    gateway route, and the evidence agents each reason code always runs."""
 
     store: ToolCaller
     processor: ToolCaller
     model: Callable[[str], BaseChatModel]
+    minimum: Mapping[str, Sequence[str]] = field(default_factory=dict)
+
+
+def load_minimum(path: Path) -> dict[str, list[str]]:
+    """Reason code -> the evidence agents always run (config/rules/agents.yaml)."""
+    data: dict[str, list[str]] = yaml.safe_load(path.read_text())
+    unknown = {name for names in data.values() for name in names} - set(AGENTS)
+    if unknown:
+        raise ValueError(f"{path}: unknown agents {sorted(unknown)}")
+    return data
+
+
+def idempotency_key(dispute_id: str, round_: int) -> str:
+    return f"{dispute_id}:round-{round_}"
 
 
 @dataclass(frozen=True)
@@ -130,7 +152,7 @@ class RoundState(TypedDict, total=False):
     drafts: int
     review: Json  # {ok, fixes, by: code | model}
     decision: Json  # {action: approve | edit | drop, fields?}
-    submission: Json  # {status: won | lost} or {refused, message}
+    submission: Json  # the dispute as the processor returned it, or {refused, message}
 
 
 class EvidenceTask(TypedDict):
@@ -147,7 +169,11 @@ def observe(name: str, kind: str, **attributes: Any) -> Iterator[Span]:
         yield span
 
 
-def build(systems: Systems, checkpointer: BaseCheckpointSaver[Any] | None) -> CompiledStateGraph:  # type: ignore[type-arg]
+def build(
+    systems: Systems,
+    checkpointer: BaseCheckpointSaver[Any] | None,
+    before_submit: BeforeSubmit | None = None,
+) -> CompiledStateGraph:  # type: ignore[type-arg]
     servers = {"store": systems.store, "processor": systems.processor}
 
     async def supervisor(state: RoundState) -> RoundState:
@@ -159,8 +185,11 @@ def build(systems: Systems, checkpointer: BaseCheckpointSaver[Any] | None) -> Co
                 [SystemMessage(prompts.SUPERVISOR), HumanMessage(_dispute_brief(dispute))]
             )
             assert isinstance(plan, Plan)
-            agents: list[str] = [name for name in AGENTS if name in plan.agents] or list(AGENTS)
+            always = set(systems.minimum.get(dispute["reason_code"], ()))
+            chosen = always | set(plan.agents)
+            agents: list[str] = [name for name in AGENTS if name in chosen] or list(AGENTS)
             span.set_attribute("reason_code", dispute["reason_code"])
+            span.set_attribute("agents.minimum", sorted(always))
             span.set_attribute("agents", agents)
         return {"dispute": dispute, "agents": agents}
 
@@ -259,25 +288,37 @@ def build(systems: Systems, checkpointer: BaseCheckpointSaver[Any] | None) -> Co
         )
         update: RoundState = {"decision": decision}
         if decision["action"] == "edit":
-            update["draft"] = {**state["draft"], **decision["fields"]}
+            draft = {**state["draft"], **decision["fields"]}
+            update["draft"] = {k: f for k, f in draft.items() if str(f.get("text", "")).strip()}
         return update
 
     def after_approval(state: RoundState) -> str:
         return END if state["decision"]["action"] == "drop" else "submit"
 
-    async def submit(state: RoundState) -> RoundState:
-        key = f"{state['dispute_id']}:{state['round']}"
-        arguments = {
-            "dispute_id": state["dispute_id"],
-            "evidence": state["draft"],
-            "idempotency_key": key,
-        }
-        with observe("submit", "chain", dispute_id=state["dispute_id"], idempotency_key=key):
+    async def submit(state: RoundState, config: RunnableConfig) -> RoundState:
+        dispute_id = state["dispute_id"]
+        key = idempotency_key(dispute_id, state["round"])
+        thread_id = config["configurable"]["thread_id"]
+        arguments = {"dispute_id": dispute_id, "evidence": state["draft"], "idempotency_key": key}
+        with observe("submit", "chain", dispute_id=dispute_id, idempotency_key=key) as span:
+            if before_submit is not None:
+                refusal = await before_submit(thread_id, dispute_id, key)
+                if refusal is not None:
+                    span.set_attribute("outcome", refusal["refused"])
+                    return {"submission": refusal}
             try:
+                dispute = await call_tool(
+                    systems.processor, "get_dispute", {"dispute_id": dispute_id}
+                )
+                if (dispute.get("submission") or {}).get("idempotency_key") == key:
+                    span.set_attribute("outcome", "already_at_processor")
+                    return {"submission": dispute}
                 result = await call_tool(systems.processor, "submit_evidence", arguments)
             except ToolRefused as exc:
+                span.set_attribute("outcome", exc.code)
                 return {"submission": {"refused": exc.code, "message": exc.message}}
-        return {"submission": {"status": result["status"]}}
+            span.set_attribute("outcome", "submitted")
+        return {"submission": result}
 
     graph = StateGraph(RoundState)
     graph.add_node("supervisor", supervisor)
@@ -315,6 +356,25 @@ def _tool_results(messages: list[BaseMessage]) -> tuple[set[str], set[str]]:
             if message.name:
                 called.add(message.name)
     return seen, called
+
+
+def edit_warnings(fields: dict[str, Json], evidence: list[Json]) -> list[str]:
+    """The writer's checks in code, on an analyst's edited fields: warnings, not refusals,
+    since an analyst may know facts the agents didn't find. A field left empty is dropped."""
+    known = {item["source"] for item in evidence}
+    warnings = []
+    for name, f in fields.items():
+        if not str(f.get("text", "")).strip():
+            warnings.append(f"{name}: empty, so it is left out")
+            continue
+        if not f.get("sources"):
+            warnings.append(f"{name}: cites no source")
+        warnings += [
+            f"{name}: {source} is not a source in the evidence"
+            for source in f.get("sources", [])
+            if source not in known
+        ]
+    return warnings
 
 
 def _checked_in_code(draft: dict[str, Json], evidence: list[Json]) -> Json | None:

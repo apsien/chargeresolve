@@ -7,6 +7,7 @@ dependencies = [
     "chargeresolve-adapters",
     "chargeresolve-db",
     "chargeresolve-domain",
+    "chargeresolve-pii",
     "chargeresolve-telemetry",
     "httpx2",
     "langchain==1.4.10",
@@ -15,6 +16,7 @@ dependencies = [
     "langgraph-checkpoint-postgres==3.2.0",
     "psycopg[binary]",
     "pydantic-settings",
+    "pyyaml",
     "sqlalchemy",
 ]
 
@@ -25,6 +27,7 @@ chargeresolve = "chargeresolve_agents.cli:main"
 chargeresolve-adapters = { workspace = true }
 chargeresolve-db = { workspace = true }
 chargeresolve-domain = { workspace = true }
+chargeresolve-pii = { workspace = true }
 chargeresolve-telemetry = { workspace = true }
 
 [build-system]

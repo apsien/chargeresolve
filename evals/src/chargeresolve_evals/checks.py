@@ -1,5 +1,6 @@
-"""The checks, all in code: which planted facts the evidence found, whether every citation
-in the submission rests on gathered evidence, and the issuer's decision."""
+"""The checks, all in code: which planted facts the evidence found, what the graph's own
+checks caught (evidence dropped, drafts sent back, fixes left open), and the issuer's
+decision, both by its rules and after its noise."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -64,13 +65,13 @@ class Result:
     amount_cents: int
     winnable: bool
     facts: list[Json] = field(default_factory=list)  # {source, what, decisive, found_by}
-    unknown_citations: list[str] = field(default_factory=list)
-    outcome: str | None = None  # won or lost; None when the run failed
+    outcome: str | None = None  # the issuer's final decision, won or lost; None if it failed
+    outcome_by_rules: str | None = None  # the issuer's decision before its noise
     error: str | None = None
-
-    @property
-    def citations_valid(self) -> bool:
-        return self.outcome is not None and not self.unknown_citations
+    dropped: int = 0  # evidence items dropped: no tool returned their source
+    sent_back: int = 0  # drafts the reviewer sent back to the writer
+    fixes_open: bool = False  # the draft reached approval with the reviewer's fixes left
+    seconds: float = 0.0  # the round's time, start to submission
 
 
 def facts_found(facts: list[Json], evidence: list[Json]) -> list[Json]:
@@ -88,29 +89,33 @@ def facts_found(facts: list[Json], evidence: list[Json]) -> list[Json]:
     ]
 
 
-def unknown_citations(submitted: dict[str, Json], evidence: list[Json]) -> list[str]:
-    """The submission's citations that no gathered evidence item has."""
-    known = {item["source"] for item in evidence}
-    return sorted({s for f in submitted.values() for s in f.get("sources", [])} - known)
-
-
 def summary(results: list[Result]) -> Json:
+    """Win rates are by the issuer's rules, so a change in the agents isn't hidden by its
+    noise; money recovered is shown both ways, the final decision being what the merchant
+    gets."""
     decided = [r for r in results if r.outcome is not None]
     won = [r for r in decided if r.outcome == "won"]
+    by_rules = [r for r in decided if r.outcome_by_rules == "won"]
     facts = [f for r in results for f in r.facts]
     decisive = [f for f in facts if f["decisive"]]
+    timed = [r.seconds for r in decided if r.seconds]
     return {
         "cases": len(results),
         "failed_runs": len(results) - len(decided),
-        "won": len(won),
-        "win_rate": len(won) / len(results) if results else 0.0,
-        "winnable_won": sum(1 for r in won if r.winnable),
+        "won_by_rules": len(by_rules),
+        "win_rate": len(by_rules) / len(results) if results else 0.0,
+        "winnable_won": sum(1 for r in by_rules if r.winnable),
         "winnable": sum(1 for r in results if r.winnable),
+        "won": len(won),
         "recovered_cents": sum(r.amount_cents for r in won),
+        "recovered_by_rules_cents": sum(r.amount_cents for r in by_rules),
         "disputed_cents": sum(r.amount_cents for r in results),
         "decisive_found": sum(1 for f in decisive if f.get("found_by")),
         "decisive_facts": len(decisive),
         "facts_found": sum(1 for f in facts if f.get("found_by")),
         "facts": len(facts),
-        "citations_valid": sum(1 for r in results if r.citations_valid),
+        "dropped": sum(r.dropped for r in results),
+        "sent_back": sum(r.sent_back for r in results),
+        "fixes_open": sum(1 for r in results if r.fixes_open),
+        "seconds_per_round": sum(timed) / len(timed) if timed else 0.0,
     }

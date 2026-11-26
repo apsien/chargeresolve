@@ -43,17 +43,24 @@ ChargeId = Annotated[
 ]
 
 
+class SubmissionView(BaseModel):
+    idempotency_key: str
+    submitted_at: str
+
+
 class DisputeView(BaseModel):
     dispute_id: str
-    status: str  # needs_response, won, lost, accepted
+    status: str  # needs_response, under_review, won, lost (Stripe's)
+    closed_by: str | None  # merchant (accepted), issuer (decided), deadline; none while open
+    submission: SubmissionView | None  # the evidence submitted, if any
     reason_code: str
     reason: str
     amount: str
     charge_id: str
     order_id: str
     opened_on: str
-    evidence_due_by: str
-    days_left: int | None  # none once decided
+    evidence_due_by: str  # an ISO date-time
+    days_left: int | None  # none once closed
     decided_on: str | None
 
 
@@ -137,7 +144,8 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
     @server.tool(
         description=(
             "A dispute: why the customer disputed the charge (reason code), the amount, the "
-            "charge and order it is for, its status, and the days left to submit evidence."
+            "charge and order it is for, its status and who closed it, the deadline and days "
+            "left to submit evidence, and the submission, if evidence was submitted."
         ),
         annotations=READ,
     )
@@ -181,8 +189,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
 
     @server.tool(
         description=(
-            "Submits the evidence for a dispute, once; the issuer decides it and the dispute "
-            "comes back won or lost. Each field is text with the sources it rests on. "
+            "Submits the evidence for a dispute, once; the dispute goes under review, the "
+            "issuer decides it, and it comes back won or lost. Each field is text with the "
+            "sources it rests on. "
             "Repeating the same key with the same evidence returns the first result; a "
             "different key or different evidence is refused."
         ),
@@ -192,7 +201,7 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
         dispute_id: DisputeId,
         evidence: Evidence,
         idempotency_key: Annotated[
-            str, Field(description="A key for this submission, e.g. dp_0001:1.")
+            str, Field(description="A key for this submission, e.g. dp_0001:round-1.")
         ],
         ctx: Context,
     ) -> DisputeView:
@@ -205,8 +214,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
         return _dispute_view(data, datetime.now(UTC))
 
     @server.tool(
-        description="Accepts a dispute: the merchant doesn't contest it and the customer keeps "
-        "the money.",
+        description="Accepts a dispute: the merchant doesn't contest it, the customer keeps "
+        "the money, and the dispute is lost, closed by the merchant. Accepting it again "
+        "returns it unchanged.",
         annotations=ANSWER,
     )
     async def accept_dispute(dispute_id: DisputeId, ctx: Context) -> DisputeView:
@@ -249,16 +259,19 @@ def _refused(code: str, message: str) -> ToolError:
 def _dispute_view(data: Json, now: datetime) -> DisputeView:
     due = datetime.fromisoformat(data["evidence_due_by"])
     open_ = data["status"] == "needs_response"
+    submitted = data.get("submission")
     return DisputeView(
         dispute_id=data["id"],
         status=data["status"],
+        closed_by=data.get("closed_by"),
+        submission=SubmissionView(**submitted) if submitted else None,
         reason_code=data["reason_code"],
         reason=data["reason"],
         amount=_money(data["amount_cents"]),
         charge_id=data["charge_id"],
         order_id=data["order_id"],
         opened_on=data["created_at"][:10],
-        evidence_due_by=data["evidence_due_by"][:10],
+        evidence_due_by=data["evidence_due_by"],
         days_left=max((due - now).days, 0) if open_ else None,
         decided_on=data["decided_at"][:10] if data["decided_at"] else None,
     )

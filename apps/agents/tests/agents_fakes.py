@@ -5,6 +5,7 @@ import asyncio
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -75,10 +76,15 @@ def store() -> FakeServer:
 @dataclass
 class Processor:
     """The processor's dispute: open until evidence is submitted, once per idempotency key
-    (a repeated key gets the first answer, as the processor does)."""
+    (a repeated key gets the first answer, as the processor does). `lose_answer` makes the
+    next submission reach the processor but its answer fail, like a timeout."""
 
     status: str = "needs_response"
+    closed_by: str | None = None
+    due: datetime = field(default_factory=lambda: datetime.now(UTC) + timedelta(days=10))
     submissions: dict[str, Json] = field(default_factory=dict)
+    lose_answer: bool = False
+    unreachable: bool = False  # the next submission never reaches the processor
     server: FakeServer = field(init=False)
 
     def __post_init__(self) -> None:
@@ -108,16 +114,29 @@ class Processor:
             "charge_id": CHARGE_ID,
             "order_id": ORDER_ID,
             "opened_on": "2026-11-10",
+            "evidence_due_by": self.due.isoformat(),
+            "closed_by": self.closed_by,
+            "submission": (
+                {"idempotency_key": next(iter(self.submissions)), "submitted_at": "2026-11-20"}
+                if self.submissions
+                else None
+            ),
         }
 
     def _submit(self, arguments: Json) -> Json:
+        if self.unreachable:
+            self.unreachable = False
+            raise TimeoutError("the submission never reached the processor")
         key = arguments["idempotency_key"]
         if key not in self.submissions:
             if self.status != "needs_response":
                 raise ToolRefused("not_open", f"The dispute is {self.status}.")
             self.submissions[key] = arguments["evidence"]
-            self.status = "won"
-        return {"dispute_id": DISPUTE_ID, "status": self.status}
+            self.status, self.closed_by = "won", "issuer"
+        if self.lose_answer:
+            self.lose_answer = False
+            raise TimeoutError("the processor's answer was lost")
+        return self._dispute({"dispute_id": DISPUTE_ID})
 
 
 @dataclass
@@ -138,11 +157,12 @@ class Script:
     )
     reviews: list[Json] = field(default_factory=lambda: [{"ok": True, "fixes": []}])
     parallel: int = 3  # evidence agents expected to run at once
+    minimum: dict[str, list[str]] = field(default_factory=dict)  # always run, by reason code
     calls: dict[str, int] = field(default_factory=dict)
     _barrier: asyncio.Barrier | None = None
 
     def systems(self, store_: FakeServer, processor: FakeServer) -> Systems:
-        return Systems(store=store_, processor=processor, model=self.model)
+        return Systems(store=store_, processor=processor, model=self.model, minimum=self.minimum)
 
     def model(self, route: str) -> "ScriptedModel":
         return ScriptedModel(script=self, route=route)

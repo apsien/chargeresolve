@@ -37,22 +37,29 @@ disputes = Table(
     Column("amount_cents", Integer, nullable=False),
     Column("currency", String, nullable=False),
     Column("reason_code", String, nullable=False),
-    # needs_response, then won or lost (decided when evidence is submitted), or accepted.
+    # Stripe's statuses: needs_response; under_review once evidence is submitted; won or
+    # lost once decided. A dispute accepted by the merchant, or left past its deadline, is
+    # lost too, and closed_by says which: merchant, issuer, or deadline.
     Column("status", String, nullable=False),
+    Column("closed_by", String),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("evidence_due_by", DateTime(timezone=True), nullable=False),
     Column("decided_at", DateTime(timezone=True)),
 )
 
 # The evidence submitted for a dispute, once: the key and a hash of the evidence, so a
-# repeated submission gets the first result and a different one is refused.
+# repeated submission gets the first result and a different one is refused. Keys are unique
+# per merchant. decision_by_rules is the issuer's decision before noise, for the evals.
 submissions = Table(
     "submissions",
     metadata,
-    Column("dispute_id", String, primary_key=True),
-    Column("idempotency_key", String, nullable=False, unique=True),
+    Column("merchant", String, primary_key=True),
+    Column("idempotency_key", String, primary_key=True),
+    Column("dispute_id", String, nullable=False, unique=True),
     Column("evidence_hash", String, nullable=False),
     Column("evidence", JSONB, nullable=False),
+    Column("decision_by_rules", String, nullable=False),
+    Column("decision", String, nullable=False),
     Column("submitted_at", DateTime(timezone=True), nullable=False),
 )
 

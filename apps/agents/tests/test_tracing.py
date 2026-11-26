@@ -15,7 +15,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from chargeresolve_agents import graph
 from chargeresolve_agents.rounds import Rounds
 
 pytestmark = pytest.mark.anyio
@@ -46,6 +45,7 @@ def database_url(make_database: Callable[[str], str]) -> str:
 async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM decisions"))
         await conn.execute(text("DELETE FROM dispute_runs"))
     yield engine
     await engine.dispose()
@@ -68,14 +68,9 @@ async def test_a_round_is_one_tree_of_agents_and_tools(
 ) -> None:
     processor = Processor()
     script = Script()
-    rounds = Rounds(
-        engine,
-        graph.build(script.systems(store(), processor.server), InMemorySaver()),
-        processor.server,
-        MERCHANT,
-    )
+    rounds = Rounds(engine, script.systems(store(), processor.server), InMemorySaver(), MERCHANT)
     view = await rounds.start_round(DISPUTE_ID)
-    await rounds.resume_round(view.thread_id, "approve")
+    await rounds.resume_round(view.thread_id, "approve", by="analyst")
 
     kept = _kept(spans)
     by_name = {s.name: s for s in kept.values()}
@@ -93,7 +88,11 @@ async def test_a_round_is_one_tree_of_agents_and_tools(
         "supervisor",
         "writer",
     ]
-    assert _parent(by_name["get_dispute"], kept) is by_name["supervisor"]
+    # get_dispute: by the supervisor, and by submit to look for this round's submission.
+    parents = {_parent(x, kept).name for x in kept.values() if x.name == "get_dispute"}
+    assert parents == {"supervisor", "submit"}
+    assert root.attributes is not None
+    assert root.attributes["langfuse.session.id"] == f"{MERCHANT}:{DISPUTE_ID}"
     assert _parent(by_name["get_shipment_tracking"], kept) is by_name["shipping"]
     assert _parent(by_name["get_charge"], kept) is by_name["history"]
     # The decision, in what would be another process, continues the round's trace.
@@ -107,14 +106,9 @@ async def test_the_graphs_spans_carry_ids_and_counts_never_payloads(
 ) -> None:
     processor = Processor()
     script = Script()
-    rounds = Rounds(
-        engine,
-        graph.build(script.systems(store(), processor.server), InMemorySaver()),
-        processor.server,
-        MERCHANT,
-    )
+    rounds = Rounds(engine, script.systems(store(), processor.server), InMemorySaver(), MERCHANT)
     view = await rounds.start_round(DISPUTE_ID)
-    await rounds.resume_round(view.thread_id, "approve")
+    await rounds.resume_round(view.thread_id, "approve", by="analyst")
 
     kept = list(_kept(spans).values())
     attributes = [dict(s.attributes or {}) for s in kept]

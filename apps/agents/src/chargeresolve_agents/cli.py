@@ -1,6 +1,7 @@
 """The analyst's command line for the sample merchant's disputes.
 
-chargeresolve disputes                        the merchant's disputes and their latest runs
+chargeresolve disputes                        the merchant's disputes, their deadlines, and
+                                              their latest runs; settles unfinished runs
 chargeresolve run <dispute_id>                runs a new draft to approval and shows it
 chargeresolve decide <dispute_id> approve     submits the draft awaiting approval
 chargeresolve decide <dispute_id> drop        drops it; a later run starts a fresh draft
@@ -8,21 +9,26 @@ chargeresolve decide <dispute_id> edit --file <fields.json>
                                               changes fields, then submits; the file maps
                                               field names to {"text", "sources"}
 
+decide also takes --by <name> (who decided; the login name by default) and --reason "..."
+(optional, in a few words). After the deadline, only drop is accepted.
+
 Traces go to the local OpenTelemetry collector when it is running (port 4328), as for the
 services `make run-*` starts.
 """
 
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import socket
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import chargeresolve_telemetry as telemetry
-from chargeresolve_agents.rounds import RoundRefused, RunView
+from chargeresolve_agents.rounds import RoundRefused, RunView, deadline
 from chargeresolve_agents.wiring import Wired, wired
 
 COLLECTOR = ("localhost", 4328)
@@ -31,15 +37,23 @@ Json = dict[str, Any]
 
 async def disputes(w: Wired) -> None:
     listed = await w.systems.processor.call("list_disputes", {})
-    print(f"{'dispute':<9} {'reason':<22} {'amount':>9} {'status':<15} {'days':>4}  latest run")
+    print(
+        f"{'dispute':<9} {'reason':<22} {'amount':>10} {'status':<15} "
+        f"{'deadline':<17} {'left':>7}  latest run"
+    )
+    settled: list[str] = []
     for d in listed["disputes"]:
+        if await w.rounds.latest(d["dispute_id"]) is not None:
+            settled += await w.rounds.settle(d)
         run = await w.rounds.latest(d["dispute_id"])
         latest = f"{run.thread_id} {run.status}" if run else "-"
-        days = "" if d["days_left"] is None else str(d["days_left"])
+        left = _time_left(d) if d["status"] == "needs_response" else ""
         print(
-            f"{d['dispute_id']:<9} {d['reason_code']:<22} {d['amount']:>9} "
-            f"{d['status']:<15} {days:>4}  {latest}"
+            f"{d['dispute_id']:<9} {d['reason_code']:<22} {d['amount']:>10} "
+            f"{d['status']:<15} {_deadline(d):<17} {left:>7}  {latest}"
         )
+    for line in settled:
+        print(f"settled {line}")
 
 
 async def run(w: Wired, dispute_id: str) -> None:
@@ -47,7 +61,9 @@ async def run(w: Wired, dispute_id: str) -> None:
     _show_draft(view)
 
 
-async def decide(w: Wired, dispute_id: str, action: str, file: Path | None) -> None:
+async def decide(
+    w: Wired, dispute_id: str, action: str, file: Path | None, by: str, reason: str | None
+) -> None:
     thread_id = await w.rounds.awaiting(dispute_id)
     if thread_id is None:
         latest = await w.rounds.latest(dispute_id)
@@ -62,7 +78,15 @@ async def decide(w: Wired, dispute_id: str, action: str, file: Path | None) -> N
             sys.exit("edit needs --file <fields.json>")
         fields = json.loads(file.read_text())
         _check_fields(w, fields)
-    view = await w.rounds.resume_round(thread_id, action, fields)  # type: ignore[arg-type]
+    view = await w.rounds.resume_round(
+        thread_id,
+        action,  # type: ignore[arg-type]
+        fields,
+        by=by,
+        reason=reason,
+    )
+    for warning in view.warnings:
+        print(f"warning: {warning}")
     if view.status == "submitted":
         print(f"{view.thread_id}: submitted; the issuer decided: {view.outcome}")
     elif view.status == "dropped":
@@ -80,6 +104,8 @@ def _show_draft(view: RunView) -> None:
     print(
         f"  {dispute.get('reason_code')}: {dispute.get('amount')}, order {dispute.get('order_id')}"
     )
+    if dispute.get("evidence_due_by"):
+        print(f"  deadline: {_deadline(dispute)} ({_time_left(dispute)} left)")
     print(f"  agents: {', '.join(state.get('agents', []))}")
     for failed in state.get("failed_agents", []):
         print(f"  {failed}: stopped at its step limit, no evidence")
@@ -97,7 +123,24 @@ def _show_draft(view: RunView) -> None:
     print(f"\nReview ({review.get('by')}, after {state.get('drafts')} draft(s)): {verdict}")
     for fix in review.get("fixes", []):
         print(f"  - {fix}")
-    print(f"\n{view.status.replace('_', ' ')}")
+    status = view.status.replace("_", " ")
+    if view.status == "awaiting_approval" and dispute.get("evidence_due_by"):
+        status += f": decide by {_deadline(dispute)} ({_time_left(dispute)} left)"
+    print(f"\n{status}")
+
+
+def _deadline(dispute: Json) -> str:
+    return deadline(dispute).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _time_left(dispute: Json) -> str:
+    """The time left before the deadline: days and hours, or hours and minutes."""
+    seconds = int((deadline(dispute) - datetime.now(UTC)).total_seconds())
+    if seconds <= 0:
+        return "passed"
+    days, rest = divmod(seconds, 86_400)
+    hours, rest = divmod(rest, 3_600)
+    return f"{days}d {hours}h" if days else f"{hours}h {rest // 60}m"
 
 
 def _check_fields(w: Wired, fields: Json) -> None:
@@ -107,7 +150,7 @@ def _check_fields(w: Wired, fields: Json) -> None:
     if unknown:
         sys.exit(f"Not evidence fields: {unknown}; they are {sorted(allowed)}")
     for name, field in fields.items():
-        if not isinstance(field, dict) or not str(field.get("text", "")).strip():
+        if not isinstance(field, dict) or "text" not in field:
             sys.exit(f"{name}: needs {{'text': ..., 'sources': [...]}}")
 
 
@@ -127,7 +170,7 @@ async def _main(args: argparse.Namespace) -> None:
             elif args.command == "run":
                 await run(w, args.dispute_id)
             else:
-                await decide(w, args.dispute_id, args.action, args.file)
+                await decide(w, args.dispute_id, args.action, args.file, args.by, args.reason)
         except RoundRefused as exc:
             print(f"{exc.code.replace('_', ' ')}: {exc.message}")
             sys.exit(1)
@@ -143,6 +186,8 @@ def main() -> None:
     decide_parser.add_argument("dispute_id")
     decide_parser.add_argument("action", choices=("approve", "edit", "drop"))
     decide_parser.add_argument("--file", type=Path)
+    decide_parser.add_argument("--by", default=getpass.getuser(), help="who decided")
+    decide_parser.add_argument("--reason", help="why, in a few words (optional)")
     args = parser.parse_args()
     if not os.environ.get(telemetry.ENDPOINT) and _collector_running():
         os.environ[telemetry.ENDPOINT] = f"http://{COLLECTOR[0]}:{COLLECTOR[1]}"

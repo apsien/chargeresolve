@@ -8,8 +8,9 @@ Each dispute has a hidden rule, planted by the seed with the facts that decide i
   (for example the tracking number in `shipping_tracking_number`).
 
 Then a share of decisions (`noise`) is flipped, as real issuers are not fully predictable.
-The flip is drawn from a generator seeded by the dispute id, so the same submission always
-gets the same decision.
+The flip is drawn from a generator seeded by the dispute id and the evidence's hash, so the
+same submission always gets the same decision, while different evidence for the same dispute
+gets a fresh draw: no dispute is lost or won by noise whatever is submitted.
 
 Nothing outside the processor imports this module: the agents must not see the rules.
 """
@@ -40,14 +41,17 @@ def by_the_rules(rule: Json, evidence: Json) -> Outcome:
     return "won"
 
 
-def flipped(dispute_id: str, noise: float) -> bool:
-    """Whether noise flips this dispute's decision."""
-    seed = int.from_bytes(hashlib.sha256(dispute_id.encode()).digest()[:8], "big")
-    return random.Random(seed).random() < noise
+def flipped(dispute_id: str, evidence_hash: str, noise: float) -> bool:
+    """Whether noise flips the decision on this evidence for this dispute."""
+    digest = hashlib.sha256(f"{dispute_id}:{evidence_hash}".encode()).digest()
+    return random.Random(int.from_bytes(digest[:8], "big")).random() < noise
 
 
-def decide(dispute_id: str, rule: Json, evidence: Json, noise: float) -> Outcome:
+def decide(
+    dispute_id: str, rule: Json, evidence: Json, evidence_hash: str, noise: float
+) -> tuple[Outcome, Outcome]:
+    """The decision by the rules, and the final one after noise."""
     outcome = by_the_rules(rule, evidence)
-    if flipped(dispute_id, noise):
-        return "lost" if outcome == "won" else "won"
-    return outcome
+    if flipped(dispute_id, evidence_hash, noise):
+        return outcome, "lost" if outcome == "won" else "won"
+    return outcome, outcome

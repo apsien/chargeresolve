@@ -31,11 +31,12 @@ migrate:
 		echo "Database migrated from version $${before:-none} to $$after."; \
 	fi
 
-# The merchants from config/merchants, then the simulated store and processor, replaced:
-# make seed [SEED=42]
+# The merchants from config/merchants, then the simulated store and processor, replaced, and
+# the merchant's runs and decisions forgotten. A merchant whose systems aren't simulated is
+# skipped, or refused when named: make seed [SEED=42] [MERCHANT=larkfield-outdoor]
 seed: migrate
 	uv run python -m chargeresolve_db.merchants
-	uv run python -m chargeresolve_processor.seed $(if $(SEED),--seed $(SEED))
+	uv run python -m chargeresolve_processor.seed $(if $(SEED),--seed $(SEED)) $(if $(MERCHANT),--merchant $(MERCHANT))
 	uv run python -m chargeresolve_agents.reset
 
 run-gateway:
@@ -59,7 +60,7 @@ mcp-pin:
 smoke-llm:
 	uv run python -m chargeresolve_gateway.smoke
 
-# The dispute evals against the running services (model calls: about $0.50). Re-seeds.
+# The dispute evals against the running services (model calls: about $0.30). Re-seeds.
 # BASELINE=write makes this run the baseline in evals/baselines/.
 evals:
 	uv run python -m chargeresolve_evals $(if $(BASELINE),--write-baseline)

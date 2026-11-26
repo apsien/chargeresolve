@@ -2,10 +2,11 @@
 
 For the agents, then again for the template: seed afresh (the store's and processor's data,
 and ChargeResolve's runs), then for each case run the round, approve the draft
-automatically, submit, and read the issuer's decision. Prints the report and writes it to
-evals/reports/; with --write-baseline the run also becomes evals/baselines/disputes.json.
+automatically, submit, and read the issuer's decision, by its rules and after its noise
+(from the processor's records, which only the evals read). Prints the report and writes it
+to evals/reports/; with --write-baseline the run also becomes evals/baselines/disputes.json.
 
-Model calls cost about $0.05 a case for the agents; the template makes none.
+Model calls cost about $0.03 a case for the agents; the template makes none.
 """
 
 import argparse
@@ -13,10 +14,11 @@ import asyncio
 import os
 import socket
 import subprocess
+import time
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import chargeresolve_telemetry as telemetry
@@ -32,9 +34,9 @@ from chargeresolve_evals.checks import (
     facts_found,
     load_cases,
     resolve,
-    unknown_citations,
 )
 from chargeresolve_evals.report import render, results_json, write
+from chargeresolve_processor import schema as processor_schema
 from chargeresolve_processor.seed import seed_all
 from chargeresolve_processor.settings import Settings as ProcessorSettings
 
@@ -50,16 +52,20 @@ async def _seeded(cases: list[Case], settings: Settings) -> dict[str, Seeded]:
 
 async def _agents(w: Wired, case: Case, s: Seeded) -> Result:
     result = Result(case.id, s.dispute_id, s.reason_code, s.amount_cents, s.winnable, s.facts)
+    started = time.monotonic()
     try:
         view = await w.rounds.start_round(s.dispute_id)
-        decided = await w.rounds.resume_round(view.thread_id, "approve")
+        decided = await w.rounds.resume_round(view.thread_id, "approve", by="evals")
     except Exception as exc:
         result.error = repr(exc)[:300]
         result.facts = facts_found(s.facts, [])
         return result
+    result.seconds = time.monotonic() - started
     evidence = decided.state.get("evidence", [])
     result.facts = facts_found(s.facts, evidence)
-    result.unknown_citations = unknown_citations(decided.state.get("draft", {}), evidence)
+    result.dropped = len(view.state.get("dropped", []))
+    result.sent_back = max(view.state.get("drafts", 1) - 1, 0)
+    result.fixes_open = not view.state.get("review", {}).get("ok", False)
     result.outcome = decided.outcome
     if decided.outcome is None:
         result.error = str(decided.state.get("submission"))
@@ -90,6 +96,7 @@ async def run(write_baseline: bool) -> None:
                 return await _agents(w, case, seeded[case.id])
 
         agents = list(await asyncio.gather(*(one(c) for c in cases)))
+        add_by_rules(agents)
         for r in agents:
             print(
                 f"agents   {r.case_id:<22} {r.dispute_id} {r.outcome or 'failed: ' + str(r.error)}"
@@ -97,6 +104,7 @@ async def run(write_baseline: bool) -> None:
     seeded = await _seeded(cases, settings)
     async with wired(settings) as w:
         templated = [await _template(w, c, seeded[c.id]) for c in cases]
+    add_by_rules(templated)
     for r in templated:
         print(f"template {r.case_id:<22} {r.dispute_id} {r.outcome or 'failed: ' + str(r.error)}")
 
@@ -115,6 +123,25 @@ async def run(write_baseline: bool) -> None:
     print()
     print(render(results, None))
     print(f"Written to {folder}" + (" and the baseline" if write_baseline else ""))
+
+
+def add_by_rules(results: list[Result], database_url: str | None = None) -> None:
+    """Each submitted case's decision by the issuer's rules, from the processor's records."""
+    s = processor_schema.submissions
+    engine = create_engine(database_url or ProcessorSettings().database_url)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(s.c.dispute_id, s.c.decision_by_rules).where(
+                    s.c.dispute_id.in_([r.dispute_id for r in results])
+                )
+            )
+            by_rules = {dispute_id: decision for dispute_id, decision in rows}
+    finally:
+        engine.dispose()
+    for r in results:
+        if r.outcome is not None:
+            r.outcome_by_rules = by_rules.get(r.dispute_id)
 
 
 async def _cost(settings: Settings, since: datetime) -> Decimal:

@@ -389,6 +389,7 @@ dependencies = [
     { name = "chargeresolve-adapters" },
     { name = "chargeresolve-db" },
     { name = "chargeresolve-domain" },
+    { name = "chargeresolve-pii" },
     { name = "chargeresolve-telemetry" },
     { name = "httpx2" },
     { name = "langchain" },
@@ -397,6 +398,7 @@ dependencies = [
     { name = "langgraph-checkpoint-postgres" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "sqlalchemy" },
 ]
 
@@ -405,6 +407,7 @@ requires-dist = [
     { name = "chargeresolve-adapters", editable = "libs/adapters" },
     { name = "chargeresolve-db", editable = "libs/db" },
     { name = "chargeresolve-domain", editable = "libs/domain" },
+    { name = "chargeresolve-pii", editable = "libs/pii" },
     { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
     { name = "httpx2" },
     { name = "langchain", specifier = "==1.4.10" },
@@ -413,6 +416,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", specifier = "==3.2.0" },
     { name = "psycopg", extras = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "sqlalchemy" },
 ]
 
@@ -527,6 +531,7 @@ dependencies = [
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "sqlalchemy" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -540,6 +545,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "psycopg", extras = ["binary"] },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "sqlalchemy" },
     { name = "uvicorn", extras = ["standard"] },
 ]

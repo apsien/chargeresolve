@@ -1,19 +1,24 @@
 """The evals' cases and checks, without models: the cases resolve to seeded disputes, and
-the checks count facts, citations, and money in code."""
+the checks count facts, the graph's own checks, and money in code, with win rates by the
+issuer's rules."""
 
 import random
+from collections.abc import Callable
 from datetime import UTC, datetime
 
+from sqlalchemy import create_engine
+
+from chargeresolve_evals.__main__ import add_by_rules
 from chargeresolve_evals.checks import (
     Result,
     facts_found,
     load_cases,
     resolve,
     summary,
-    unknown_citations,
 )
 from chargeresolve_evals.report import render, results_json
 from chargeresolve_evals.template import template_evidence
+from chargeresolve_processor import schema as processor_schema
 from chargeresolve_processor.seed import plant
 from chargeresolve_store.generator import generate
 
@@ -50,49 +55,73 @@ def test_a_fact_is_found_when_evidence_cites_its_exact_source() -> None:
     assert [f["found_by"] for f in found] == [["order", "shipping"], []]
 
 
-def test_citations_must_be_gathered_evidence() -> None:
-    evidence = [{"agent": "shipping", "source": TRACKING}]
-    submitted = {
-        "shipping_tracking_number": {"text": "1ZABC", "sources": [TRACKING]},
-        "uncategorized_text": {"text": "Refunded.", "sources": ["refund:LO-1-R1"]},
-    }
-
-    assert unknown_citations(submitted, evidence) == ["refund:LO-1-R1"]
-
-
-def _result(case: str, outcome: str | None, winnable: bool, found: bool) -> Result:
+def _result(
+    case: str, outcome: str | None, winnable: bool, found: bool, by_rules: str | None = None
+) -> Result:
     fact = {
         "source": TRACKING,
         "what": "x",
         "decisive": True,
         "found_by": ["shipping"] if found else [],
     }
-    return Result(case, f"dp_{case}", "product_not_received", 10_000, winnable, [fact], [], outcome)
+    return Result(
+        case,
+        f"dp_{case}",
+        "product_not_received",
+        10_000,
+        winnable,
+        [fact],
+        outcome,
+        by_rules if by_rules is not None else outcome,
+    )
 
 
-def test_the_summary_counts_wins_money_and_facts() -> None:
+def test_the_summary_counts_wins_by_the_rules_and_money_both_ways() -> None:
     results = [
         _result("1", "won", True, True),
-        _result("2", "lost", True, False),
+        _result("2", "won", True, False, by_rules="lost"),  # flipped by the issuer's noise
         _result("3", None, False, False),
     ]
+    results[0].sent_back, results[0].dropped, results[1].fixes_open = 2, 1, True
 
     s = summary(results)
 
-    assert (s["won"], s["win_rate"], s["recovered_cents"]) == (1, 1 / 3, 10_000)
+    assert (s["won_by_rules"], s["win_rate"], s["winnable_won"]) == (1, 1 / 3, 1)
+    assert (s["won"], s["recovered_cents"], s["recovered_by_rules_cents"]) == (2, 20_000, 10_000)
     assert (s["decisive_found"], s["decisive_facts"], s["failed_runs"]) == (1, 3, 1)
-    assert s["citations_valid"] == 2
+    assert (s["sent_back"], s["dropped"], s["fixes_open"]) == (2, 1, 1)
+
+
+def _run() -> dict[str, object]:
+    return {"started": "2026-11-25T12:00:00+00:00", "git": "abc", "noise": 0.1, "cost_usd": "0.4"}
 
 
 def test_the_report_sets_the_agents_beside_the_template() -> None:
-    run = {"started": "2026-11-25T12:00:00+00:00", "git": "abc", "noise": 0.1, "cost_usd": "0.4"}
     agents = [_result("1", "won", True, True)]
     templated = [_result("1", "lost", True, False)]
 
-    report = render(results_json(run, agents, templated), None)
+    report = render(results_json(_run(), agents, templated), None)
 
-    assert "| Win rate | 100% (1/1) | 0% (0/1) |" in report
-    assert "| 1 | dp_1 | yes | tracking:LO-100123-F1:6 (shipping) | ok | won | lost |" in report
+    assert "| Win rate, by the rules | 100% (1/1) | 0% (0/1) |" in report
+    assert (
+        "| 1 | dp_1 | yes | tracking:LO-100123-F1:6 (shipping) | won, won | lost, lost |" in report
+    )
+    assert "about $0.400 a round" in report
+
+
+def test_a_change_of_one_case_against_the_baseline_is_within_noise() -> None:
+    templated = [_result("1", "lost", True, False), _result("2", "lost", True, False)]
+    before = results_json(_run(), [_result("1", "lost", True, True)], templated)
+    one_more = results_json(_run(), [_result("1", "won", True, True)], templated)
+    two_more = results_json(
+        _run(), [_result("1", "won", True, True), _result("2", "won", True, True)], templated
+    )
+    before_two = results_json(
+        _run(), [_result("1", "lost", True, True), _result("2", "lost", True, True)], templated
+    )
+
+    assert "(+1, within noise)" in render(one_more, before)
+    assert "(+2, better)" in render(two_more, before_two)
 
 
 def test_the_template_cites_only_the_order() -> None:
@@ -114,3 +143,31 @@ def test_the_template_cites_only_the_order() -> None:
         "shipping_date",
     }
     assert {s for f in evidence.values() for s in f["sources"]} == {"order:LO-1"}
+
+
+def test_the_decision_by_the_rules_is_read_from_the_processors_submissions(
+    make_database: Callable[[str], str],
+) -> None:
+    url = make_database("chargeresolve_evals_test")
+    engine = create_engine(url)
+    processor_schema.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            processor_schema.submissions.insert().values(
+                merchant="m",
+                idempotency_key="dp_1:round-1",
+                dispute_id="dp_1",
+                evidence_hash="h",
+                evidence={},
+                decision_by_rules="lost",
+                decision="won",
+                submitted_at=datetime.now(UTC),
+            )
+        )
+    engine.dispose()
+    results = [_result("1", "won", True, True), _result("2", None, True, False)]
+    results[0].outcome_by_rules = results[1].outcome_by_rules = None
+
+    add_by_rules(results, url)
+
+    assert [r.outcome_by_rules for r in results] == ["lost", None]  # none for a failed run

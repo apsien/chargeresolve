@@ -1,0 +1,4 @@
+# The evidence agents always run for each reason code, whatever the supervisor chooses: it
+# may add agents, but not remove these. Every agent a code's evidence depends on is here.
+product_not_received: [shipping, order]
+credit_not_processed: [order, history]
