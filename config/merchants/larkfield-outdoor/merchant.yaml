@@ -2,3 +2,7 @@ id: larkfield-outdoor
 name: Larkfield Outdoor
 # The store in the simulated systems, which also names its MCP token.
 store: outdoor
+# Which of the merchant's systems are the simulated ones: `make seed` replaces only those.
+simulated:
+  store: true
+  processor: true

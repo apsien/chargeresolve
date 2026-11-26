@@ -9,7 +9,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Accepts a dispute: the merchant doesn't contest it and the customer keeps the money.",
+      "description": "Accepts a dispute: the merchant doesn't contest it, the customer keeps the money, and the dispute is lost, closed by the merchant. Accepting it again returns it unchanged.",
       "inputSchema": {
         "properties": {
           "dispute_id": {
@@ -26,6 +26,26 @@
       },
       "name": "accept_dispute",
       "outputSchema": {
+        "$defs": {
+          "SubmissionView": {
+            "properties": {
+              "idempotency_key": {
+                "title": "Idempotency Key",
+                "type": "string"
+              },
+              "submitted_at": {
+                "title": "Submitted At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "idempotency_key",
+              "submitted_at"
+            ],
+            "title": "SubmissionView",
+            "type": "object"
+          }
+        },
         "properties": {
           "amount": {
             "title": "Amount",
@@ -34,6 +54,17 @@
           "charge_id": {
             "title": "Charge Id",
             "type": "string"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed By"
           },
           "days_left": {
             "anyOf": [
@@ -84,11 +115,23 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubmissionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "dispute_id",
           "status",
+          "closed_by",
+          "submission",
           "reason_code",
           "reason",
           "amount",
@@ -236,7 +279,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "A dispute: why the customer disputed the charge (reason code), the amount, the charge and order it is for, its status, and the days left to submit evidence.",
+      "description": "A dispute: why the customer disputed the charge (reason code), the amount, the charge and order it is for, its status and who closed it, the deadline and days left to submit evidence, and the submission, if evidence was submitted.",
       "inputSchema": {
         "properties": {
           "dispute_id": {
@@ -253,6 +296,26 @@
       },
       "name": "get_dispute",
       "outputSchema": {
+        "$defs": {
+          "SubmissionView": {
+            "properties": {
+              "idempotency_key": {
+                "title": "Idempotency Key",
+                "type": "string"
+              },
+              "submitted_at": {
+                "title": "Submitted At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "idempotency_key",
+              "submitted_at"
+            ],
+            "title": "SubmissionView",
+            "type": "object"
+          }
+        },
         "properties": {
           "amount": {
             "title": "Amount",
@@ -261,6 +324,17 @@
           "charge_id": {
             "title": "Charge Id",
             "type": "string"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed By"
           },
           "days_left": {
             "anyOf": [
@@ -311,11 +385,23 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubmissionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "dispute_id",
           "status",
+          "closed_by",
+          "submission",
           "reason_code",
           "reason",
           "amount",
@@ -368,6 +454,17 @@
                 "title": "Charge Id",
                 "type": "string"
               },
+              "closed_by": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Closed By"
+              },
               "days_left": {
                 "anyOf": [
                   {
@@ -417,11 +514,23 @@
               "status": {
                 "title": "Status",
                 "type": "string"
+              },
+              "submission": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SubmissionView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
               "dispute_id",
               "status",
+              "closed_by",
+              "submission",
               "reason_code",
               "reason",
               "amount",
@@ -433,6 +542,24 @@
               "decided_on"
             ],
             "title": "DisputeView",
+            "type": "object"
+          },
+          "SubmissionView": {
+            "properties": {
+              "idempotency_key": {
+                "title": "Idempotency Key",
+                "type": "string"
+              },
+              "submitted_at": {
+                "title": "Submitted At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "idempotency_key",
+              "submitted_at"
+            ],
+            "title": "SubmissionView",
             "type": "object"
           }
         },
@@ -464,7 +591,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Submits the evidence for a dispute, once; the issuer decides it and the dispute comes back won or lost. Each field is text with the sources it rests on. Repeating the same key with the same evidence returns the first result; a different key or different evidence is refused.",
+      "description": "Submits the evidence for a dispute, once; the dispute goes under review, the issuer decides it, and it comes back won or lost. Each field is text with the sources it rests on. Repeating the same key with the same evidence returns the first result; a different key or different evidence is refused.",
       "inputSchema": {
         "$defs": {
           "Evidence": {
@@ -610,7 +737,7 @@
             "$ref": "#/$defs/Evidence"
           },
           "idempotency_key": {
-            "description": "A key for this submission, e.g. dp_0001:1.",
+            "description": "A key for this submission, e.g. dp_0001:round-1.",
             "title": "Idempotency Key",
             "type": "string"
           }
@@ -625,6 +752,26 @@
       },
       "name": "submit_evidence",
       "outputSchema": {
+        "$defs": {
+          "SubmissionView": {
+            "properties": {
+              "idempotency_key": {
+                "title": "Idempotency Key",
+                "type": "string"
+              },
+              "submitted_at": {
+                "title": "Submitted At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "idempotency_key",
+              "submitted_at"
+            ],
+            "title": "SubmissionView",
+            "type": "object"
+          }
+        },
         "properties": {
           "amount": {
             "title": "Amount",
@@ -633,6 +780,17 @@
           "charge_id": {
             "title": "Charge Id",
             "type": "string"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed By"
           },
           "days_left": {
             "anyOf": [
@@ -683,11 +841,23 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubmissionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "dispute_id",
           "status",
+          "closed_by",
+          "submission",
           "reason_code",
           "reason",
           "amount",

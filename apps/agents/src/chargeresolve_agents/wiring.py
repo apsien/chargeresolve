@@ -60,7 +60,12 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
         def model(route: str) -> GatewayChatModel:
             return GatewayChatModel(http=gateway, route=route, tenant_id=settings.merchant)
 
-        systems = graph.Systems(store=store, processor=processor, model=model)
+        systems = graph.Systems(
+            store=store,
+            processor=processor,
+            model=model,
+            minimum=graph.load_minimum(settings.rules_dir / "agents.yaml"),
+        )
         url = make_url(settings.database_url)
         checkpointer = await stack.enter_async_context(
             AsyncPostgresSaver.from_conn_string(
@@ -70,7 +75,7 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
         await checkpointer.setup()  # its own tables, created once
         engine = create_async_engine(settings.database_url)
         stack.push_async_callback(engine.dispose)
-        rounds = Rounds(engine, graph.build(systems, checkpointer), processor, settings.merchant)
+        rounds = Rounds(engine, systems, checkpointer, settings.merchant)
         yield Wired(rounds=rounds, systems=systems)
 
 

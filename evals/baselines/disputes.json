@@ -1,41 +1,51 @@
 {
   "run": {
-    "started": "2026-11-25T14:25:08+00:00",
-    "seconds": 79,
-    "git": "ead11d7+dirty",
+    "started": "2026-11-26T23:24:56+00:00",
+    "seconds": 91,
+    "git": "71f2bc9+dirty",
     "noise": 0.1,
-    "cost_usd": "0.303159"
+    "cost_usd": "0.355621"
   },
   "summary": {
     "agents": {
       "cases": 10,
       "failed_runs": 0,
-      "won": 7,
+      "won_by_rules": 7,
       "win_rate": 0.7,
-      "winnable_won": 6,
+      "winnable_won": 7,
       "winnable": 7,
-      "recovered_cents": 107959,
-      "disputed_cents": 156514,
+      "won": 6,
+      "recovered_cents": 97407,
+      "recovered_by_rules_cents": 101437,
+      "disputed_cents": 179182,
       "decisive_found": 10,
       "decisive_facts": 10,
-      "facts_found": 16,
-      "facts": 20,
-      "citations_valid": 10
+      "facts_found": 18,
+      "facts": 18,
+      "dropped": 4,
+      "sent_back": 5,
+      "fixes_open": 1,
+      "seconds_per_round": 23.1146700211335
     },
     "template": {
       "cases": 10,
       "failed_runs": 0,
-      "won": 2,
-      "win_rate": 0.2,
-      "winnable_won": 1,
+      "won_by_rules": 0,
+      "win_rate": 0.0,
+      "winnable_won": 0,
       "winnable": 7,
-      "recovered_cents": 18605,
-      "disputed_cents": 156514,
+      "won": 0,
+      "recovered_cents": 0,
+      "recovered_by_rules_cents": 0,
+      "disputed_cents": 179182,
       "decisive_found": 0,
       "decisive_facts": 10,
       "facts_found": 0,
-      "facts": 20,
-      "citations_valid": 10
+      "facts": 18,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": 0,
+      "seconds_per_round": 0.0
     }
   },
   "agents": [
@@ -43,19 +53,19 @@
       "case_id": "pnr-delivered-1",
       "dispute_id": "dp_0008",
       "reason_code": "product_not_received",
-      "amount_cents": 23215,
+      "amount_cents": 36709,
       "winnable": true,
       "facts": [
         {
-          "source": "tracking:LO-101808-F1:6",
-          "what": "delivered to Williamschester, NM, the order's city",
+          "source": "tracking:LO-101811-F1:6",
+          "what": "delivered to Knoxtown, RI, the order's city",
           "decisive": true,
           "found_by": [
             "shipping"
           ]
         },
         {
-          "source": "order:LO-101669",
+          "source": "order:LO-101183",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
           "found_by": [
@@ -63,9 +73,13 @@
           ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "won",
-      "error": null
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 19.117755874991417
     },
     {
       "case_id": "pnr-delivered-2",
@@ -75,15 +89,15 @@
       "winnable": true,
       "facts": [
         {
-          "source": "tracking:LO-101356-F1:6",
-          "what": "delivered to Mackland, NY, the order's city",
+          "source": "tracking:LO-101359-F1:6",
+          "what": "delivered to South Jamieborough, HI, the order's city",
           "decisive": true,
           "found_by": [
             "shipping"
           ]
         },
         {
-          "source": "order:LO-101287",
+          "source": "order:LO-101194",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
           "found_by": [
@@ -91,9 +105,13 @@
           ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "won",
-      "error": null
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 1,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 20.70203479193151
     },
     {
       "case_id": "pnr-refunded-1",
@@ -120,27 +138,31 @@
           ]
         }
       ],
-      "unknown_citations": [],
-      "outcome": "lost",
-      "error": null
+      "outcome": "won",
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 1,
+      "fixes_open": false,
+      "seconds": 31.77487933402881
     },
     {
       "case_id": "pnr-elsewhere-1",
       "dispute_id": "dp_0002",
       "reason_code": "product_not_received",
-      "amount_cents": 4030,
+      "amount_cents": 24295,
       "winnable": false,
       "facts": [
         {
-          "source": "tracking:LO-101302-F1:6",
-          "what": "delivered to Dallas, TX, not West Michaelmouth, NE",
+          "source": "tracking:LO-101305-F1:6",
+          "what": "delivered to Dallas, TX, not Townsendstad, IA",
           "decisive": true,
           "found_by": [
             "shipping"
           ]
         },
         {
-          "source": "order:LO-101007",
+          "source": "order:LO-101055",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
           "found_by": [
@@ -148,9 +170,13 @@
           ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 17.405872374773026
     },
     {
       "case_id": "pnr-not-delivered-1",
@@ -176,19 +202,23 @@
           ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 2,
+      "fixes_open": true,
+      "seconds": 37.888794417027384
     },
     {
       "case_id": "cnp-credited-1",
       "dispute_id": "dp_0003",
       "reason_code": "credit_not_processed",
-      "amount_cents": 16195,
+      "amount_cents": 17269,
       "winnable": true,
       "facts": [
         {
-          "source": "refund:LO-101071-R1",
+          "source": "refund:LO-101074-R1",
           "what": "refunded in full before the dispute",
           "decisive": true,
           "found_by": [
@@ -197,7 +227,7 @@
           ]
         },
         {
-          "source": "order:LO-100006",
+          "source": "order:LO-100619",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
           "found_by": [
@@ -205,72 +235,24 @@
           ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "won",
-      "error": null
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 15.743575332686305
     },
     {
       "case_id": "cnp-credited-2",
       "dispute_id": "dp_0014",
       "reason_code": "credit_not_processed",
-      "amount_cents": 14029,
+      "amount_cents": 17269,
       "winnable": true,
       "facts": [
         {
-          "source": "refund:LO-100751-R1",
+          "source": "refund:LO-100754-R1",
           "what": "refunded in full before the dispute",
-          "decisive": true,
-          "found_by": [
-            "order"
-          ]
-        },
-        {
-          "source": "order:LO-100324",
-          "what": "earlier undisputed order on the same card",
-          "decisive": false,
-          "found_by": []
-        }
-      ],
-      "unknown_citations": [],
-      "outcome": "won",
-      "error": null
-    },
-    {
-      "case_id": "cnp-not-returned-1",
-      "dispute_id": "dp_0007",
-      "reason_code": "credit_not_processed",
-      "amount_cents": 13495,
-      "winnable": true,
-      "facts": [
-        {
-          "source": "return:LO-101234-RT1",
-          "what": "return label created, items never received",
-          "decisive": true,
-          "found_by": [
-            "order"
-          ]
-        },
-        {
-          "source": "order:LO-100660",
-          "what": "earlier undisputed order on the same card",
-          "decisive": false,
-          "found_by": []
-        }
-      ],
-      "unknown_citations": [],
-      "outcome": "won",
-      "error": null
-    },
-    {
-      "case_id": "cnp-not-returned-2",
-      "dispute_id": "dp_0010",
-      "reason_code": "credit_not_processed",
-      "amount_cents": 13495,
-      "winnable": true,
-      "facts": [
-        {
-          "source": "return:LO-101398-RT1",
-          "what": "return label created, items never received",
           "decisive": true,
           "found_by": [
             "history",
@@ -278,41 +260,103 @@
           ]
         },
         {
-          "source": "order:LO-101254",
+          "source": "order:LO-100283",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
-          "found_by": []
+          "found_by": [
+            "history"
+          ]
         }
       ],
-      "unknown_citations": [],
       "outcome": "won",
-      "error": null
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 21.55618091719225
     },
     {
-      "case_id": "cnp-returned-1",
-      "dispute_id": "dp_0004",
+      "case_id": "cnp-not-returned-1",
+      "dispute_id": "dp_0007",
       "reason_code": "credit_not_processed",
-      "amount_cents": 15655,
-      "winnable": false,
+      "amount_cents": 11335,
+      "winnable": true,
       "facts": [
         {
-          "source": "return:LO-101166-RT1",
-          "what": "return received, no refund given",
+          "source": "return:LO-101237-RT1",
+          "what": "return label created, items never received",
+          "decisive": true,
+          "found_by": [
+            "history",
+            "order"
+          ]
+        }
+      ],
+      "outcome": "won",
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 1,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 16.08114066720009
+    },
+    {
+      "case_id": "cnp-not-returned-2",
+      "dispute_id": "dp_0010",
+      "reason_code": "credit_not_processed",
+      "amount_cents": 4030,
+      "winnable": true,
+      "facts": [
+        {
+          "source": "return:LO-101402-RT1",
+          "what": "return label created, items never received",
           "decisive": true,
           "found_by": [
             "order"
           ]
         },
         {
-          "source": "order:LO-100843",
+          "source": "order:LO-101394",
           "what": "earlier undisputed order on the same card",
           "decisive": false,
-          "found_by": []
+          "found_by": [
+            "history"
+          ]
         }
       ],
-      "unknown_citations": [],
-      "outcome": "won",
-      "error": null
+      "outcome": "lost",
+      "outcome_by_rules": "won",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 1,
+      "fixes_open": false,
+      "seconds": 29.895629334263504
+    },
+    {
+      "case_id": "cnp-returned-1",
+      "dispute_id": "dp_0004",
+      "reason_code": "credit_not_processed",
+      "amount_cents": 11875,
+      "winnable": false,
+      "facts": [
+        {
+          "source": "return:LO-101169-RT1",
+          "what": "return received, no refund given",
+          "decisive": true,
+          "found_by": [
+            "history",
+            "order"
+          ]
+        }
+      ],
+      "outcome": "lost",
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 2,
+      "sent_back": 1,
+      "fixes_open": false,
+      "seconds": 20.98083716724068
     }
   ],
   "template": [
@@ -320,23 +364,27 @@
       "case_id": "pnr-delivered-1",
       "dispute_id": "dp_0008",
       "reason_code": "product_not_received",
-      "amount_cents": 23215,
+      "amount_cents": 36709,
       "winnable": true,
       "facts": [
         {
-          "source": "tracking:LO-101808-F1:6",
-          "what": "delivered to Williamschester, NM, the order's city",
+          "source": "tracking:LO-101811-F1:6",
+          "what": "delivered to Knoxtown, RI, the order's city",
           "decisive": true
         },
         {
-          "source": "order:LO-101669",
+          "source": "order:LO-101183",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "pnr-delivered-2",
@@ -346,19 +394,23 @@
       "winnable": true,
       "facts": [
         {
-          "source": "tracking:LO-101356-F1:6",
-          "what": "delivered to Mackland, NY, the order's city",
+          "source": "tracking:LO-101359-F1:6",
+          "what": "delivered to South Jamieborough, HI, the order's city",
           "decisive": true
         },
         {
-          "source": "order:LO-101287",
+          "source": "order:LO-101194",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "pnr-refunded-1",
@@ -378,31 +430,39 @@
           "decisive": false
         }
       ],
-      "unknown_citations": [],
-      "outcome": "won",
-      "error": null
+      "outcome": "lost",
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "pnr-elsewhere-1",
       "dispute_id": "dp_0002",
       "reason_code": "product_not_received",
-      "amount_cents": 4030,
+      "amount_cents": 24295,
       "winnable": false,
       "facts": [
         {
-          "source": "tracking:LO-101302-F1:6",
-          "what": "delivered to Dallas, TX, not West Michaelmouth, NE",
+          "source": "tracking:LO-101305-F1:6",
+          "what": "delivered to Dallas, TX, not Townsendstad, IA",
           "decisive": true
         },
         {
-          "source": "order:LO-101007",
+          "source": "order:LO-101055",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "pnr-not-delivered-1",
@@ -422,119 +482,133 @@
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "cnp-credited-1",
       "dispute_id": "dp_0003",
       "reason_code": "credit_not_processed",
-      "amount_cents": 16195,
+      "amount_cents": 17269,
       "winnable": true,
       "facts": [
         {
-          "source": "refund:LO-101071-R1",
+          "source": "refund:LO-101074-R1",
           "what": "refunded in full before the dispute",
           "decisive": true
         },
         {
-          "source": "order:LO-100006",
+          "source": "order:LO-100619",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "cnp-credited-2",
       "dispute_id": "dp_0014",
       "reason_code": "credit_not_processed",
-      "amount_cents": 14029,
+      "amount_cents": 17269,
       "winnable": true,
       "facts": [
         {
-          "source": "refund:LO-100751-R1",
+          "source": "refund:LO-100754-R1",
           "what": "refunded in full before the dispute",
           "decisive": true
         },
         {
-          "source": "order:LO-100324",
+          "source": "order:LO-100283",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "cnp-not-returned-1",
       "dispute_id": "dp_0007",
       "reason_code": "credit_not_processed",
-      "amount_cents": 13495,
+      "amount_cents": 11335,
       "winnable": true,
       "facts": [
         {
-          "source": "return:LO-101234-RT1",
+          "source": "return:LO-101237-RT1",
           "what": "return label created, items never received",
           "decisive": true
-        },
-        {
-          "source": "order:LO-100660",
-          "what": "earlier undisputed order on the same card",
-          "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "cnp-not-returned-2",
       "dispute_id": "dp_0010",
       "reason_code": "credit_not_processed",
-      "amount_cents": 13495,
+      "amount_cents": 4030,
       "winnable": true,
       "facts": [
         {
-          "source": "return:LO-101398-RT1",
+          "source": "return:LO-101402-RT1",
           "what": "return label created, items never received",
           "decisive": true
         },
         {
-          "source": "order:LO-101254",
+          "source": "order:LO-101394",
           "what": "earlier undisputed order on the same card",
           "decisive": false
         }
       ],
-      "unknown_citations": [],
       "outcome": "lost",
-      "error": null
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     },
     {
       "case_id": "cnp-returned-1",
       "dispute_id": "dp_0004",
       "reason_code": "credit_not_processed",
-      "amount_cents": 15655,
+      "amount_cents": 11875,
       "winnable": false,
       "facts": [
         {
-          "source": "return:LO-101166-RT1",
+          "source": "return:LO-101169-RT1",
           "what": "return received, no refund given",
           "decisive": true
-        },
-        {
-          "source": "order:LO-100843",
-          "what": "earlier undisputed order on the same card",
-          "decisive": false
         }
       ],
-      "unknown_citations": [],
-      "outcome": "won",
-      "error": null
+      "outcome": "lost",
+      "outcome_by_rules": "lost",
+      "error": null,
+      "dropped": 0,
+      "sent_back": 0,
+      "fixes_open": false,
+      "seconds": 0.0
     }
   ]
 }

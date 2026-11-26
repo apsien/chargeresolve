@@ -48,17 +48,34 @@ def test_an_unwinnable_dispute_is_lost_whatever_the_evidence() -> None:
 def test_without_noise_the_decision_is_the_rules() -> None:
     evidence = {"shipping_tracking_number": _field("Tracking 1ZABC.", TRACKING)}
 
-    assert all(decide(f"dp_{n:04d}", RULE, evidence, noise=0) == "won" for n in range(500))
+    assert all(
+        decide(f"dp_{n:04d}", RULE, evidence, "h", noise=0) == ("won", "won") for n in range(500)
+    )
 
 
-def test_noise_is_the_same_for_the_same_dispute() -> None:
-    assert [flipped("dp_0007", 0.5) for _ in range(5)] == [flipped("dp_0007", 0.5)] * 5
+def test_noise_is_the_same_for_the_same_submission() -> None:
+    assert [flipped("dp_0007", "h1", 0.5) for _ in range(5)] == [flipped("dp_0007", "h1", 0.5)] * 5
+
+
+def test_noise_varies_with_the_evidence() -> None:
+    """No dispute is decided by noise whatever is submitted: other evidence, another draw."""
+    draws = {flipped("dp_0007", f"h{n}", 0.5) for n in range(50)}
+
+    assert draws == {True, False}
 
 
 def test_noise_flips_about_its_share_of_decisions() -> None:
-    flips = sum(flipped(f"dp_{n:05d}", 0.1) for n in range(5000))
+    flips = sum(flipped(f"dp_{n:05d}", "h", 0.1) for n in range(5000))
 
     assert 400 <= flips <= 600
+
+
+def test_a_flip_keeps_the_decision_by_the_rules() -> None:
+    evidence = {"shipping_tracking_number": _field("Tracking 1ZABC.", TRACKING)}
+    flipped_ids = [f"dp_{n:04d}" for n in range(200) if flipped(f"dp_{n:04d}", "h", 0.1)]
+
+    assert flipped_ids
+    assert {decide(d, RULE, evidence, "h", noise=0.1) for d in flipped_ids} == {("won", "lost")}
 
 
 def test_only_the_processor_imports_the_issuer() -> None:

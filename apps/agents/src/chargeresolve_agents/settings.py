@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,3 +18,4 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+psycopg://chargeresolve:chargeresolve@localhost:5442/chargeresolve"
     )
+    rules_dir: Path = Path("config/rules")  # agents.yaml: the minimum sets of agents

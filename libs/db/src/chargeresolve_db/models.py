@@ -89,11 +89,13 @@ class Metering(Base):
 class DisputeRun(Base):
     """One run of the dispute graph: one round's draft, from the start to approval and its
     submission, or until it is dropped. Each run has its own checkpoint thread
-    (`<dispute_id>:<run>`), so a new draft never picks up an earlier run's state. The
-    submission's idempotency key is `<dispute_id>:<round>`, so a round is submitted at most
-    once however many runs it takes.
+    (`<merchant>:<dispute_id>:run-<n>`), so a new draft never picks up an earlier run's
+    state. The submission's idempotency key is `<dispute_id>:round-<n>`, so a round is
+    submitted at most once however many runs it takes.
 
-    status: running, awaiting_approval, submitted, dropped, or failed.
+    status: running, awaiting_approval, submitted, dropped, failed, or expired.
+    status_changed_at is also touched after each step of the graph, so a slow but live run
+    isn't taken for a crashed one. version is the commit the run ran with.
     """
 
     __tablename__ = "dispute_runs"
@@ -107,4 +109,40 @@ class DisputeRun(Base):
     status: Mapped[str]
     outcome: Mapped[str | None]  # the issuer's decision once submitted: won or lost
     created_at: Mapped[datetime] = _created_at()
+    status_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[str | None]
+
+
+class Decision(Base):
+    """One decision on a run: the audit record of what was decided, by whom, and what was
+    sent. Written before the processor is called, with answer empty, and completed with the
+    processor's answer after; code fills an empty answer once and changes nothing else.
+
+    decision: approve, edit, drop (and accept, fight from step 2).
+    decided_by: the analyst's name, policy:<rule>, or deadline.
+    answer: empty while the processor is called; answered, none_needed, not_sent, or
+    closed_elsewhere. Text that may quote a customer is masked.
+    """
+
+    __tablename__ = "decisions"
+    __table_args__ = (Index("ix_decisions_thread_id_decided_at", "thread_id", "decided_at"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    thread_id: Mapped[str] = mapped_column(ForeignKey("dispute_runs.thread_id"))
+    decision: Mapped[str]
+    decided_by: Mapped[str]
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    waited_s: Mapped[int | None]
+    reason: Mapped[str | None]
+    fields: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    draft_fields: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    review: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    edited_fields: Mapped[list[str] | None] = mapped_column(JSONB)
+    warnings: Mapped[list[str] | None] = mapped_column(JSONB)
+    idempotency_key: Mapped[str | None]
+    answer: Mapped[str | None]
+    processor_answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

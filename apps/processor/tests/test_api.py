@@ -103,10 +103,32 @@ def test_with_no_noise_every_planted_case_is_decided_by_its_rule(
             else {"uncategorized_text": {"text": "We shipped it.", "sources": []}}
         )
 
-        decided = _submit(client, dispute_id, evidence, f"{dispute_id}:1").json()
+        decided = _submit(client, dispute_id, evidence, f"{dispute_id}:round-1").json()
 
         expected = "won" if rule["winnable"] else "lost"
         assert decided["status"] == expected, planted["scenario"]
+        assert decided["closed_by"] == "issuer"
+        assert decided["submission"]["idempotency_key"] == f"{dispute_id}:round-1"
+
+
+def test_the_submission_keeps_the_decision_by_the_rules_beside_the_final_one(
+    client: TestClient, engine: Engine, seeded: Seeded
+) -> None:
+    dispute_id, rule = _scenario(seeded, "delivered")
+
+    decided = _submit(client, dispute_id, _winning(rule), "k1").json()
+
+    with engine.connect() as conn:
+        stored = (
+            conn.execute(
+                schema.submissions.select().where(schema.submissions.c.dispute_id == dispute_id)
+            )
+            .mappings()
+            .one()
+        )
+    assert (stored["merchant"], stored["idempotency_key"]) == (MERCHANT, "k1")
+    assert stored["decision_by_rules"] == "won"  # no noise in these tests
+    assert stored["decision"] == decided["status"] == "won"
 
 
 def test_winnable_but_without_the_sources_is_lost(client: TestClient, seeded: Seeded) -> None:
@@ -145,14 +167,28 @@ def test_a_key_is_for_one_dispute(client: TestClient, seeded: Seeded) -> None:
     assert reused.json()["error"]["code"] == "idempotency_key_reused"
 
 
-def test_an_accepted_dispute_takes_no_evidence(client: TestClient, seeded: Seeded) -> None:
+def test_an_accepted_dispute_is_lost_closed_by_the_merchant(
+    client: TestClient, seeded: Seeded
+) -> None:
     dispute_id = seeded.disputes[0]["id"]
 
     accepted = client.post(f"/merchants/{MERCHANT}/disputes/{dispute_id}/accept")
     again = client.post(f"/merchants/{MERCHANT}/disputes/{dispute_id}/accept")
     refused = _submit(client, dispute_id, {"uncategorized_text": {"text": "x"}}, "k")
 
-    assert accepted.json()["status"] == again.json()["status"] == "accepted"
+    assert (accepted.json()["status"], accepted.json()["closed_by"]) == ("lost", "merchant")
+    assert again.json() == accepted.json()
+    assert refused.json()["error"]["code"] == "not_open"
+
+
+def test_a_dispute_decided_by_the_issuer_cant_be_accepted(
+    client: TestClient, seeded: Seeded
+) -> None:
+    dispute_id = seeded.disputes[0]["id"]
+    _submit(client, dispute_id, {"uncategorized_text": {"text": "Shipped."}}, "k")
+
+    refused = client.post(f"/merchants/{MERCHANT}/disputes/{dispute_id}/accept")
+
     assert refused.json()["error"]["code"] == "not_open"
 
 
@@ -168,8 +204,11 @@ def test_evidence_after_the_deadline_is_refused(
         )
 
     refused = _submit(client, dispute_id, {"uncategorized_text": {"text": "x"}}, "k")
+    dispute = client.get(f"/merchants/{MERCHANT}/disputes/{dispute_id}").json()
 
     assert refused.json()["error"]["code"] == "deadline_passed"
+    assert (dispute["status"], dispute["closed_by"]) == ("lost", "deadline")
+    assert dispute["submission"] is None
 
 
 def test_a_charge_shows_the_card_and_its_other_charges(client: TestClient, seeded: Seeded) -> None:

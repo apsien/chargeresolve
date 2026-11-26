@@ -2,8 +2,11 @@
 and disputes whose deciding facts are planted in the store's data.
 
 uv run python -m chargeresolve_processor.seed [--seed 42] [--customers 500] [--orders 2000]
+    [--merchant larkfield-outdoor]
 
-Each run replaces both systems' data. The same seed and sizes always give the same orders,
+Each run replaces both systems' data, for the sample merchant, and only when its merchant.yaml
+marks its store and processor as simulated: otherwise it is skipped, or refused when named
+with --merchant. The same seed and sizes always give the same orders,
 charges, disputes, and facts; dates are relative to now, so they move with the day.
 
 Each dispute is one scenario. Its facts name their sources as the tools return them
@@ -13,10 +16,13 @@ it (issuer.py); both go to the processor's `planted` table, which its API never 
 
 import argparse
 import random
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+import yaml
 from sqlalchemy import Engine, create_engine
 
 from chargeresolve_processor import schema
@@ -91,6 +97,7 @@ def plant(data: Dataset, rng: random.Random, now: datetime) -> Seeded:
                 "currency": "usd",
                 "reason_code": reason_code,
                 "status": "needs_response",
+                "closed_by": None,
                 "created_at": created_at,
                 "evidence_due_by": created_at + timedelta(days=EVIDENCE_DAYS),
                 "decided_at": None,
@@ -320,8 +327,15 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--customers", type=int, default=500)
     parser.add_argument("--orders", type=int, default=2000)
+    parser.add_argument("--merchant", help="refuse, rather than skip, if it isn't simulated")
     args = parser.parse_args()
 
+    why = _not_simulated(args.merchant or MERCHANT)
+    if why is not None:
+        if args.merchant:
+            sys.exit(f"Not seeded: {why}")
+        print(f"Skipped: {why}")
+        return
     data, seeded = seed_all(args.seed, args.customers, args.orders)
     counts: dict[str, int] = {}
     for dispute in seeded.disputes:
@@ -331,6 +345,18 @@ def main() -> None:
         f"{len(data.returns)} returns. Processor: {len(seeded.charges)} charges, "
         f"{len(seeded.disputes)} disputes ({', '.join(f'{k} {v}' for k, v in counts.items())})."
     )
+
+
+def _not_simulated(merchant: str, merchants_dir: Path = Path("config/merchants")) -> str | None:
+    """Why the merchant's systems can't be seeded, or None: the seed's data is the sample
+    merchant's, and only systems marked simulated in its merchant.yaml are replaced."""
+    if merchant != MERCHANT:
+        return f"the seed's data is for {MERCHANT}, not {merchant}"
+    path = merchants_dir / merchant / "merchant.yaml"
+    simulated = (yaml.safe_load(path.read_text()) or {}).get("simulated", {})
+    if not (simulated.get("store") and simulated.get("processor")):
+        return f"{path} doesn't mark its store and processor as simulated"
+    return None
 
 
 if __name__ == "__main__":

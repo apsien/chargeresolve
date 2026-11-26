@@ -1,9 +1,12 @@
 """A round through the graph with scripted models and fake tools: the evidence agents in
-parallel, the checks in code, the reviewer's limit, approval, one submission per round,
-and a fresh run after a drop. The runs are recorded in a throwaway database."""
+parallel, the minimum sets, the checks in code, the reviewer's limit, approval, one
+submission per round, a fresh run after a drop, the decisions recorded before the processor
+is called, deadlines, and settling unfinished runs. The runs are recorded in a throwaway
+database."""
 
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,15 +14,17 @@ from agents_fakes import DISPUTE_ID, ORDER_ID, TRACKING, Processor, Script, stor
 from alembic import command
 from alembic.config import Config
 from langgraph.checkpoint.memory import InMemorySaver
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from chargeresolve_agents import graph
 from chargeresolve_agents.rounds import RoundRefused, Rounds
+from chargeresolve_db.models import Decision, DisputeRun
 
 pytestmark = pytest.mark.anyio
 ALEMBIC_INI = Path(__file__).parents[3] / "libs" / "db" / "alembic.ini"
 MERCHANT = "larkfield-outdoor"
+RUN_1, RUN_2 = f"{MERCHANT}:{DISPUTE_ID}:run-1", f"{MERCHANT}:{DISPUTE_ID}:run-2"
+KEY = f"{DISPUTE_ID}:round-1"
 
 
 @pytest.fixture
@@ -47,6 +52,7 @@ def database_url(make_database: Callable[[str], str]) -> str:
 async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM decisions"))
         await conn.execute(text("DELETE FROM dispute_runs"))
     yield engine
     await engine.dispose()
@@ -65,7 +71,7 @@ def _world(engine: AsyncEngine, script: Script | None = None) -> World:
     processor = Processor()
     store_ = store()
     systems = script.systems(store_, processor.server)
-    rounds = Rounds(engine, graph.build(systems, InMemorySaver()), processor.server, MERCHANT)
+    rounds = Rounds(engine, systems, InMemorySaver(), MERCHANT, version="abc1234")
     return World(rounds, script, processor, store_)
 
 
@@ -76,12 +82,14 @@ async def test_a_round_runs_to_approval_with_evidence_from_three_agents_at_once(
 
     view = await w.rounds.start_round(DISPUTE_ID)
 
-    assert (view.thread_id, view.status) == (f"{DISPUTE_ID}:1", "awaiting_approval")
+    assert (view.thread_id, view.status) == (RUN_1, "awaiting_approval")
     assert sorted(i["agent"] for i in view.state["evidence"]) == ["history", "order", "shipping"]
     assert view.state["draft"]["shipping_tracking_number"]["sources"] == [TRACKING]
     assert view.state["review"] == {"ok": True, "fixes": [], "by": "model"}
     assert w.processor.submissions == {}
-    assert await w.rounds.awaiting(DISPUTE_ID) == f"{DISPUTE_ID}:1"
+    assert await w.rounds.awaiting(DISPUTE_ID) == RUN_1
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and run.version == "abc1234"
 
 
 async def test_evidence_counts_only_if_a_tool_returned_its_source(engine: AsyncEngine) -> None:
@@ -101,6 +109,18 @@ async def test_the_supervisor_chooses_the_agents(engine: AsyncEngine) -> None:
 
     assert {i["agent"] for i in view.state["evidence"]} == {"order", "shipping"}
     assert w.processor.server.called("get_charge") == []
+
+
+async def test_the_reason_codes_minimum_set_always_runs(engine: AsyncEngine) -> None:
+    script = Script(
+        agents=["order"], parallel=2, minimum={"product_not_received": ["shipping", "order"]}
+    )
+    w = _world(engine, script)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert view.state["agents"] == ["order", "shipping"]  # shipping added to the choice
+    assert {i["agent"] for i in view.state["evidence"]} == {"order", "shipping"}
 
 
 async def test_an_unknown_citation_fails_in_code_and_the_writer_is_sent_back_twice(
@@ -134,25 +154,27 @@ async def test_approve_submits_once_with_the_rounds_key(engine: AsyncEngine) -> 
     w = _world(engine)
     view = await w.rounds.start_round(DISPUTE_ID)
 
-    decided = await w.rounds.resume_round(view.thread_id, "approve")
+    decided = await w.rounds.resume_round(view.thread_id, "approve", by="sam")
 
     assert (decided.status, decided.outcome) == ("submitted", "won")
-    assert list(w.processor.submissions) == [f"{DISPUTE_ID}:1"]
-    assert w.processor.submissions[f"{DISPUTE_ID}:1"] == view.state["draft"]
+    assert list(w.processor.submissions) == [KEY]
+    assert w.processor.submissions[KEY] == view.state["draft"]
     with pytest.raises(RoundRefused) as again:
-        await w.rounds.resume_round(view.thread_id, "approve")
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
     assert again.value.code == "submitted"
     with pytest.raises(RoundRefused) as rerun:
         await w.rounds.start_round(DISPUTE_ID)
     assert rerun.value.code == "not_open"
 
 
-async def test_a_repeated_submit_uses_the_same_key(engine: AsyncEngine) -> None:
+async def test_a_repeated_submit_finds_the_submission_and_doesnt_send_again(
+    engine: AsyncEngine,
+) -> None:
     """If the run stopped after submitting but before its checkpoint, the submit node runs
-    again: with the same key, so the processor answers as before and nothing is doubled."""
+    again: it finds this round's submission at the processor, and sends nothing."""
     w = _world(engine)
     view = await w.rounds.start_round(DISPUTE_ID)
-    await w.rounds.resume_round(view.thread_id, "approve")
+    await w.rounds.resume_round(view.thread_id, "approve", by="sam")
     compiled = w.rounds._graph
     config = {"configurable": {"thread_id": view.thread_id}}
     history = [s async for s in compiled.aget_state_history(config)]
@@ -161,9 +183,9 @@ async def test_a_repeated_submit_uses_the_same_key(engine: AsyncEngine) -> None:
     await compiled.ainvoke(None, before_submit.config)
 
     keys = [a["idempotency_key"] for a in w.processor.server.called("submit_evidence")]
-    assert keys == [f"{DISPUTE_ID}:1", f"{DISPUTE_ID}:1"]
+    assert keys == [KEY]
     assert len(w.processor.submissions) == 1
-    assert (await compiled.aget_state(config)).values["submission"] == {"status": "won"}
+    assert (await compiled.aget_state(config)).values["submission"]["status"] == "won"
 
 
 async def test_edit_changes_fields_then_submits(engine: AsyncEngine) -> None:
@@ -171,9 +193,9 @@ async def test_edit_changes_fields_then_submits(engine: AsyncEngine) -> None:
     view = await w.rounds.start_round(DISPUTE_ID)
     changed = {"shipping_date": {"text": "Shipped 2026-10-30.", "sources": [f"order:{ORDER_ID}"]}}
 
-    decided = await w.rounds.resume_round(view.thread_id, "edit", changed)
+    decided = await w.rounds.resume_round(view.thread_id, "edit", changed, by="sam")
 
-    submitted = w.processor.submissions[f"{DISPUTE_ID}:1"]
+    submitted = w.processor.submissions[KEY]
     assert submitted["shipping_date"] == changed["shipping_date"]
     assert submitted["shipping_tracking_number"] == view.state["draft"]["shipping_tracking_number"]
     assert decided.status == "submitted"
@@ -186,13 +208,13 @@ async def test_drop_submits_nothing_and_the_next_run_starts_fresh(engine: AsyncE
         await w.rounds.start_round(DISPUTE_ID)
     assert busy.value.code == "awaiting_approval"
 
-    dropped = await w.rounds.resume_round(first.thread_id, "drop")
+    dropped = await w.rounds.resume_round(first.thread_id, "drop", by="sam")
     w.script._barrier = None  # a new run's agents meet again
     second = await w.rounds.start_round(DISPUTE_ID)
 
     assert dropped.status == "dropped"
     assert w.processor.submissions == {}
-    assert second.thread_id == f"{DISPUTE_ID}:2"
+    assert second.thread_id == RUN_2
     assert w.script.calls["supervisor"] == 2  # the agents ran again
     assert len(second.state["evidence"]) == len(first.state["evidence"])  # not added to
     assert "decision" not in second.state
@@ -205,3 +227,208 @@ async def test_a_dispute_the_processor_doesnt_know_is_refused(engine: AsyncEngin
         await w.rounds.start_round("dp_9999")
 
     assert refused.value.code == "not_found"
+
+
+# The decisions, recorded before the processor is called.
+
+
+async def test_an_approve_is_recorded_before_the_call_and_answered_after(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.decided_by, row.idempotency_key) == ("approve", "sam", KEY)
+    assert row.fields == row.draft_fields == view.state["draft"]
+    assert row.review == {"ok": True, "fixes": [], "by": "model"}
+    assert row.answer == "answered"
+    assert row.processor_answer is not None and row.processor_answer["status"] == "won"
+    assert row.waited_s is not None and row.waited_s >= 0
+    assert row.answered_at is not None
+
+
+async def test_a_drop_needs_no_answer_and_keeps_the_reason_masked(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    await w.rounds.resume_round(
+        view.thread_id, "drop", by="sam", reason="Customer called from 555-201-7788"
+    )
+
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.answer, row.idempotency_key) == ("drop", "none_needed", None)
+    assert row.reason == "Customer called from [PHONE]"
+    assert row.draft_fields == view.state["draft"]  # what the analyst was shown
+
+
+async def test_an_edit_is_checked_with_warnings_and_an_empty_field_is_left_out(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    changed = {
+        "shipping_date": {"text": "Shipped 2026-10-30.", "sources": ["order:LO-1"]},
+        "product_description": {"text": " ", "sources": []},
+        "uncategorized_text": {"text": "Called the customer.", "sources": []},
+    }
+
+    decided = await w.rounds.resume_round(view.thread_id, "edit", changed, by="sam")
+
+    assert decided.warnings == (
+        "shipping_date: order:LO-1 is not a source in the evidence",
+        "product_description: empty, so it is left out",
+        "uncategorized_text: cites no source",
+    )
+    submitted = w.processor.submissions[KEY]
+    assert "product_description" not in submitted  # emptied by the analyst
+    assert submitted["uncategorized_text"]["text"] == "Called the customer."
+    [row] = await w.rounds.decisions(RUN_1)
+    assert row.edited_fields == ["product_description", "shipping_date", "uncategorized_text"]
+    assert row.warnings == list(decided.warnings)
+    assert row.fields == submitted
+
+
+# Deadlines.
+
+
+async def test_no_round_starts_after_the_deadline(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    w.processor.due = datetime.now(UTC) - timedelta(hours=1)
+
+    with pytest.raises(RoundRefused) as refused:
+        await w.rounds.start_round(DISPUTE_ID)
+
+    assert refused.value.code == "deadline_passed"
+
+
+async def test_after_the_deadline_only_drop_is_accepted(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    await _set_deadline(w, engine, view.thread_id, datetime.now(UTC) - timedelta(minutes=1))
+
+    with pytest.raises(RoundRefused) as refused:
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+    dropped = await w.rounds.resume_round(view.thread_id, "drop", by="sam")
+
+    assert refused.value.code == "deadline_passed"
+    assert dropped.status == "dropped"
+    assert w.processor.submissions == {}
+
+
+async def test_a_run_awaiting_approval_past_the_deadline_is_settled_as_expired(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    w.processor.due = datetime.now(UTC) - timedelta(minutes=1)
+    dispute = await w.processor.server.call("get_dispute", {"dispute_id": DISPUTE_ID})
+
+    changes = await w.rounds.settle(dispute)
+
+    assert changes == [f"{RUN_1}: expired: the deadline passed while it awaited approval"]
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and run.status == "expired"
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.decided_by, row.answer) == ("drop", "deadline", "none_needed")
+    assert row.draft_fields == view.state["draft"]  # the draft nobody acted on
+
+
+# Settling unfinished runs.
+
+
+async def test_a_lost_answer_is_settled_from_the_processors_record(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    w.processor.lose_answer = True  # the submission arrives; its answer doesn't
+
+    with pytest.raises(TimeoutError):
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+    with pytest.raises(RoundRefused) as waiting:
+        await w.rounds.start_round(DISPUTE_ID)
+    await _age_decisions(engine, minutes=16)
+    with pytest.raises(RoundRefused) as closed:
+        await w.rounds.start_round(DISPUTE_ID)
+
+    assert waiting.value.code == "fate_unknown"  # 15 minutes for the call to finish
+    assert closed.value.code == "not_open"  # settled first, then the dispute is won
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.status, run.outcome) == ("submitted", "won")
+    [row] = await w.rounds.decisions(RUN_1)
+    assert row.answer == "answered"
+    assert len(w.processor.submissions) == 1
+
+
+async def test_a_submission_that_never_arrived_is_settled_as_not_sent(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    w.processor.unreachable = True
+
+    with pytest.raises(TimeoutError):
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+    await _age_decisions(engine, minutes=16)
+    w.script._barrier = None
+    second = await w.rounds.start_round(DISPUTE_ID)
+
+    assert second.thread_id == RUN_2
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.answer, row.processor_answer) == ("not_sent", None)
+
+
+async def test_a_run_that_stopped_running_is_settled_as_failed(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    async with engine.begin() as conn:  # as if the process died mid-round
+        await conn.execute(
+            update(DisputeRun)
+            .where(DisputeRun.thread_id == view.thread_id)
+            .values(status="running", status_changed_at=datetime.now(UTC) - timedelta(minutes=16))
+        )
+    w.script._barrier = None
+
+    second = await w.rounds.start_round(DISPUTE_ID)
+
+    assert second.thread_id == RUN_2
+    async with engine.connect() as conn:
+        status = await conn.scalar(
+            text("SELECT status FROM dispute_runs WHERE thread_id = :t"), {"t": RUN_1}
+        )
+    assert status == "failed"
+
+
+async def test_submit_refuses_when_another_run_of_the_round_may_have_submitted(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+    w.processor.lose_answer = True
+    with pytest.raises(TimeoutError):
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    refusal = await w.rounds._before_submit(RUN_2, DISPUTE_ID, KEY)
+
+    assert refusal is not None and refusal["refused"] == "round_already_answered"
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and run.status == "submitted"  # the other run, settled
+
+
+async def _set_deadline(w: World, engine: AsyncEngine, thread_id: str, due: datetime) -> None:
+    """Moves the deadline in the processor and in the run's saved dispute."""
+    w.processor.due = due
+    compiled = w.rounds._graph
+    config = {"configurable": {"thread_id": thread_id}}
+    dispute = (await compiled.aget_state(config)).values["dispute"]
+    await compiled.aupdate_state(
+        config, {"dispute": {**dispute, "evidence_due_by": due.isoformat()}}
+    )
+
+
+async def _age_decisions(engine: AsyncEngine, minutes: int) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(Decision).values(decided_at=datetime.now(UTC) - timedelta(minutes=minutes))
+        )

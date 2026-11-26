@@ -23,27 +23,42 @@ def results_json(run: Json, agents: list[Result], template: list[Result]) -> Jso
     }
 
 
+NOISE_CASES = 1  # a change of this many wins by the rules is within noise
+
+
 def render(results: Json, baseline: Json | None) -> str:
     agents, template = results["summary"]["agents"], results["summary"]["template"]
+    run = results["run"]
+    cases = agents["cases"] or 1
     lines = [
-        f"# Dispute evals: {results['run']['started']} ({results['run']['git']})",
+        f"# Dispute evals: {run['started']} ({run['git']})",
         "",
-        f"Model calls: ${results['run']['cost_usd']}. Issuer noise: {results['run']['noise']}.",
+        f"Model calls: ${run['cost_usd']}, about ${float(run['cost_usd']) / cases:.3f} a round. "
+        f"Time: about {agents['seconds_per_round']:.0f} s a round. "
+        f"Issuer noise: {run['noise']}.",
+        "",
+        "Win rates are by the issuer's rules, before its noise; money recovered is shown both "
+        "by the rules and by the final decision.",
         "",
         "| | Agents | Template |",
         "|---|---|---|",
-        f"| Win rate | {_rate(agents)} | {_rate(template)} |",
-        f"| Winnable disputes won | {agents['winnable_won']}/{agents['winnable']} "
+        f"| Win rate, by the rules | {_rate(agents)} | {_rate(template)} |",
+        f"| Winnable disputes won, by the rules | {agents['winnable_won']}/{agents['winnable']} "
         f"| {template['winnable_won']}/{template['winnable']} |",
-        f"| Money recovered | {_money(agents['recovered_cents'])} of "
-        f"{_money(agents['disputed_cents'])} | {_money(template['recovered_cents'])} |",
+        f"| Money recovered, by the rules | {_money(agents['recovered_by_rules_cents'])} of "
+        f"{_money(agents['disputed_cents'])} | {_money(template['recovered_by_rules_cents'])} |",
+        f"| Money recovered, final decision | {_money(agents['recovered_cents'])} "
+        f"({agents['won']} won) | {_money(template['recovered_cents'])} ({template['won']} won) |",
         f"| Deciding facts found | {agents['decisive_found']}/{agents['decisive_facts']} | - |",
         f"| All planted facts found | {agents['facts_found']}/{agents['facts']} | - |",
-        f"| Submissions with valid citations | {agents['citations_valid']}/{agents['cases']} "
-        f"| {template['citations_valid']}/{template['cases']} |",
+        f"| Evidence items dropped (no tool returned their source) | {agents['dropped']} | - |",
+        f"| Drafts sent back by the reviewer | {agents['sent_back']} | - |",
+        f"| Drafts reaching approval with fixes open | {agents['fixes_open']} | - |",
+        f"| Failed runs | {agents['failed_runs']} | {template['failed_runs']} |",
         "",
-        "| Case | Dispute | Winnable | Deciding facts (found by) | Citations | Agents | Template |",
-        "|---|---|---|---|---|---|---|",
+        "| Case | Dispute | Winnable | Deciding facts (found by) | Agents: rules, final "
+        "| Template: rules, final |",
+        "|---|---|---|---|---|---|",
     ]
     by_case = {r["case_id"]: r for r in results["template"]}
     for r in results["agents"]:
@@ -52,28 +67,41 @@ def render(results: Json, baseline: Json | None) -> str:
             for f in r["facts"]
             if f["decisive"]
         )
-        citations = (
-            "ok"
-            if r["outcome"] and not r["unknown_citations"]
-            else (", ".join(r["unknown_citations"]) or "-")
-        )
-        outcome = r["outcome"] or f"failed: {r['error']}"
         lines.append(
             f"| {r['case_id']} | {r['dispute_id']} | {'yes' if r['winnable'] else 'no'} "
-            f"| {deciding} | {citations} | {outcome} "
-            f"| {by_case[r['case_id']]['outcome'] or 'failed'} |"
+            f"| {deciding} | {_outcomes(r)} | {_outcomes(by_case[r['case_id']])} |"
         )
     if baseline is not None:
-        before = baseline["summary"]["agents"]
-        lines += [
-            "",
-            f"Against the baseline run ({baseline['run']['started']}, {baseline['run']['git']}):",
-            f"win rate {_rate(before)} → {_rate(agents)}, deciding facts found "
-            f"{before['decisive_found']}/{before['decisive_facts']} → "
-            f"{agents['decisive_found']}/{agents['decisive_facts']}, money recovered "
-            f"{_money(before['recovered_cents'])} → {_money(agents['recovered_cents'])}.",
-        ]
+        lines += ["", *_compared(baseline, agents)]
     return "\n".join(lines) + "\n"
+
+
+def _compared(baseline: Json, agents: Json) -> list[str]:
+    """The run against the baseline, by the rules: a change of one case is within noise."""
+    before = baseline["summary"]["agents"]
+    if "won_by_rules" not in before:
+        return [
+            f"The baseline run ({baseline['run']['started']}) predates win rates by the rules: "
+            "refresh it (make evals BASELINE=1)."
+        ]
+    change = agents["won_by_rules"] - before["won_by_rules"]
+    verdict = (
+        "within noise" if abs(change) <= NOISE_CASES else ("better" if change > 0 else "worse")
+    )
+    return [
+        f"Against the baseline run ({baseline['run']['started']}, {baseline['run']['git']}), "
+        f"by the rules: win rate {_rate(before)} → {_rate(agents)} ({change:+d}, {verdict}); "
+        f"deciding facts found {before['decisive_found']}/{before['decisive_facts']} → "
+        f"{agents['decisive_found']}/{agents['decisive_facts']}; money recovered "
+        f"{_money(before['recovered_by_rules_cents'])} → "
+        f"{_money(agents['recovered_by_rules_cents'])}.",
+    ]
+
+
+def _outcomes(r: Json) -> str:
+    if r["outcome"] is None:
+        return f"failed: {r['error']}"
+    return f"{r['outcome_by_rules']}, {r['outcome']}"
 
 
 def write(results: Json, write_baseline: bool) -> Path:
@@ -90,7 +118,7 @@ def write(results: Json, write_baseline: bool) -> Path:
 
 
 def _rate(s: Json) -> str:
-    return f"{s['win_rate']:.0%} ({s['won']}/{s['cases']})"
+    return f"{s['win_rate']:.0%} ({s.get('won_by_rules', s['won'])}/{s['cases']})"
 
 
 def _money(cents: int) -> str:
