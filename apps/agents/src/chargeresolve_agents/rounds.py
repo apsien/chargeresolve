@@ -37,7 +37,7 @@ from chargeresolve_pii.personal import mask
 
 Json = dict[str, Any]
 ROUND = 1  # second rounds arrive with step 4
-Action = Literal["approve", "edit", "drop"]
+Action = Literal["approve", "edit", "drop", "accept", "fight"]
 CALLS_PROCESSOR = ("approve", "edit", "accept")
 STALE = timedelta(minutes=15)  # a run with no step for this long, or a call with no answer
 
@@ -56,7 +56,7 @@ class RunView:
     thread_id: str
     round: int
     run: int
-    status: str  # running, awaiting_approval, submitted, dropped, failed, expired
+    status: str  # running, awaiting_approval, submitted, accepted, dropped, failed, expired
     state: Json  # the graph's state: dispute, evidence, draft, review, submission
     outcome: str | None = None
     warnings: tuple[str, ...] = ()  # the checks' warnings on an analyst's edit
@@ -204,9 +204,11 @@ class Rounds:
         by: str,
         reason: str | None = None,
     ) -> RunView:
-        """Carries out the decision on a run awaiting approval: approve or edit submits,
-        drop ends the run without submitting. The decision is recorded first. After the
-        deadline, only drop is accepted."""
+        """Carries out the decision on a run awaiting approval: approve or edit submits the
+        draft; accept accepts the dispute at the processor; fight (when there is no draft yet)
+        writes one and returns to approval; drop ends the run without calling the processor.
+        The decision is recorded first, with the recommendation it followed or overrode.
+        After the deadline, only drop is accepted."""
         now = datetime.now(UTC)
         config = _config(thread_id)
         warnings: list[str] = []
@@ -228,7 +230,17 @@ class Rounds:
                 raise RoundRefused(
                     "deadline_passed", f"{run.dispute_id}: the deadline has passed; only drop"
                 )
-            draft: dict[str, Json] = state.get("draft", {})
+            draft: dict[str, Json] = state.get("draft") or {}
+            if action in ("approve", "edit") and not draft:
+                raise RoundRefused(
+                    "no_draft", f"{run.dispute_id}: there is no draft; accept, fight, or drop"
+                )
+            if action == "fight" and draft:
+                raise RoundRefused(
+                    "already_drafted",
+                    f"{run.dispute_id}: the draft is written; approve, edit, accept, or drop",
+                )
+            assessment: Json = state.get("assessment") or {}
             final: dict[str, Json] | None = None
             if action == "approve":
                 final = draft
@@ -256,6 +268,8 @@ class Rounds:
                     if calls
                     else None,
                     answer=None if calls else "none_needed",
+                    recommendation=assessment.get("recommendation"),
+                    assessment=_assessed(assessment),
                 )
             )
             await conn.execute(
@@ -278,15 +292,23 @@ class Rounds:
             except Exception:
                 await self._set(thread_id, "failed")  # the answer stays empty: settled later
                 raise
-        values = dict((await self._graph.aget_state(config)).values)
+        snapshot = await self._graph.aget_state(config)
+        values = dict(snapshot.values)
         submission: Json = values.get("submission") or {}
         outcome = _outcome(submission)
+        answered = "refused" not in submission and submission.get("status") is not None
         if action == "drop":
             status = "dropped"
-        elif "refused" not in submission and submission.get("status") is not None:
-            status = "submitted"
+        elif action == "fight":
+            status = "awaiting_approval" if snapshot.interrupts else "failed"
+            await self._set(thread_id, status)
+            return RunView(run.dispute_id, thread_id, run.round, run.run, status, values)
+        elif action == "accept":
+            status = (
+                "accepted" if answered and submission.get("closed_by") == "merchant" else "failed"
+            )
         else:
-            status = "failed"
+            status = "submitted" if answered else "failed"
         async with self._engine.begin() as conn:
             if calls:
                 await self._answer(conn, thread_id, "answered", submission)
@@ -348,6 +370,8 @@ class Rounds:
                 draft_fields=_masked(draft) if draft else None,
                 review=_masked(state.get("review")) if draft else None,
                 answer="none_needed",
+                recommendation=(state.get("assessment") or {}).get("recommendation"),
+                assessment=_assessed(state.get("assessment") or {}),
             )
         )
         await self._set(run.thread_id, "expired", decided=True, conn=conn)
@@ -361,8 +385,12 @@ class Rounds:
         if row.answer is not None:
             await self._set(run.thread_id, "failed", conn=conn)
             return f"failed: it stopped after the processor answered ({row.answer})"
+        if row.decision == "accept" and dispute.get("closed_by") == "merchant":
+            await self._answer(conn, run.thread_id, "answered", dispute)
+            await self._set(run.thread_id, "accepted", outcome="lost", decided=True, conn=conn)
+            return "accepted: the processor has it accepted"
         submitted = dispute.get("submission") or {}
-        if submitted.get("idempotency_key") == row.idempotency_key:
+        if row.decision != "accept" and submitted.get("idempotency_key") == row.idempotency_key:
             await self._answer(conn, run.thread_id, "answered", dispute)
             outcome = _outcome(dispute)
             await self._set(run.thread_id, "submitted", outcome=outcome, decided=True, conn=conn)
@@ -376,8 +404,9 @@ class Rounds:
         return f"failed: the dispute was closed some other way ({dispute.get('closed_by')})"
 
     async def _before_submit(self, thread_id: str, dispute_id: str, key: str) -> Json | None:
-        """Refuses when another run of this round submitted, or may have: its decision has
-        this key and an answer that is a submission, or still empty. That run is settled."""
+        """Refuses when another run of this round submitted or accepted, or may have: its
+        decision has this key and an answer that is a submission or an acceptance, or still
+        empty. That run is settled."""
         async with self._engine.begin() as conn:
             await self._lock(conn, dispute_id)
             rows = (
@@ -395,7 +424,7 @@ class Rounds:
                 r
                 for r in rows
                 if r.answer is None
-                or (r.answer == "answered" and (r.processor_answer or {}).get("submission"))
+                or (r.answer == "answered" and _answered_round(r.processor_answer or {}))
             ]
             if not others:
                 return None
@@ -407,7 +436,7 @@ class Rounds:
             names = ", ".join(sorted({o.thread_id for o in others}))
             return {
                 "refused": "round_already_answered",
-                "message": f"{names} submitted this round, or may have; it has been settled",
+                "message": f"{names} answered this round, or may have; it has been settled",
             }
 
     # Records.
@@ -493,6 +522,21 @@ class Rounds:
 
     def _session(self, dispute_id: str) -> str:
         return f"{self._tenant_id}:{dispute_id}"
+
+
+def _answered_round(dispute: Json) -> bool:
+    """The processor's answer shows the round answered: evidence submitted, or accepted."""
+    return bool(dispute.get("submission")) or dispute.get("closed_by") == "merchant"
+
+
+def _assessed(assessment: Json) -> Json | None:
+    """What a decision records of the recommendation: its reason (masked), sources, and
+    whether the rules alone decided."""
+    if not assessment:
+        return None
+    keep = ("reason", "sources", "by", "flagged")
+    masked: Json = _masked({k: assessment[k] for k in keep if k in assessment})
+    return masked
 
 
 def _outcome(dispute: Json) -> str | None:

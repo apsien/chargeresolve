@@ -1,0 +1,8 @@
+# The system tenant: ChargeResolve's own calls that no merchant owns, such as embedding the
+# networks' rules (make rules), which all merchants share. It has no merchant.yaml, so it is
+# never a merchant with disputes; migration 0004 adds its row for metering. Budgets are in US
+# dollars per UTC day and calendar month (see a merchant's gateway.yaml).
+budgets:
+  daily: {hard_usd: 1}
+  monthly: {hard_usd: 5}
+calls_per_minute: 60

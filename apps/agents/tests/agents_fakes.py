@@ -19,9 +19,13 @@ from pydantic import BaseModel, ConfigDict
 
 from chargeresolve_adapters.mcp import ToolRefused, load_pins
 from chargeresolve_agents.graph import Systems
+from chargeresolve_agents.rules import load_requirements
 
 Json = dict[str, Any]
 PINS = Path(__file__).parents[3] / "config" / "mcp"
+REQUIREMENTS = load_requirements(
+    Path(__file__).parents[3] / "config" / "rules" / "requirements.yaml"
+)
 DISPUTE_ID, ORDER_ID, CHARGE_ID = "dp_0001", "LO-100123", "ch_LO-100123"
 TRACKING = "tracking:LO-100123-F1:6"
 TRACKING_NUMBER = "1ZABC"
@@ -142,6 +146,7 @@ class Processor:
                     "other_charges_same_card": [{"charge_id": "ch_LO-100001"}],
                 },
                 "submit_evidence": self._submit,
+                "accept_dispute": self._accept,
             },
         )
 
@@ -165,6 +170,16 @@ class Processor:
                 else None
             ),
         }
+
+    def _accept(self, arguments: Json) -> Json:
+        if self.closed_by != "merchant":
+            if self.status != "needs_response":
+                raise ToolRefused("not_open", f"The dispute is {self.status}.")
+            self.status, self.closed_by = "lost", "merchant"
+        if self.lose_answer:
+            self.lose_answer = False
+            raise TimeoutError("the processor's answer was lost")
+        return self._dispute({"dispute_id": DISPUTE_ID})
 
     def _submit(self, arguments: Json) -> Json:
         if self.unreachable:
@@ -201,6 +216,20 @@ class Script:
         ]
     )
     reviews: list[Json] = field(default_factory=lambda: [{"ok": True, "fixes": []}])
+    assessment: Json = field(
+        default_factory=lambda: {
+            "decision": "fight",
+            "reason": "Delivered to the order's address.",
+            "sources": [TRACKING],
+        }
+    )
+    passages: list[Json] | None = None  # the networks' rules found; None: no search
+    queries: list[str] = field(default_factory=list)  # the searches made
+    search_fails: bool = False
+    looping: set[str] = field(default_factory=set)  # agents that call tools until their limit
+    inputs: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # route -> the last message, each call
     parallel: int = 4  # evidence agents expected to run at once
     minimum: dict[str, list[str]] = field(default_factory=dict)  # always run, by reason code
     calls: dict[str, int] = field(default_factory=dict)
@@ -214,19 +243,30 @@ class Script:
             support=support(),
             model=self.model,
             minimum=self.minimum,
+            requirements=REQUIREMENTS,
+            rules_search=self._search if self.passages is not None else None,
         )
+
+    async def _search(self, query: str) -> list[Json]:
+        self.queries.append(query)
+        if self.search_fails:
+            raise RuntimeError("the database is down")
+        return list(self.passages or [])
 
     def model(self, route: str) -> "ScriptedModel":
         return ScriptedModel(script=self, route=route)
 
     async def answer(self, route: str, messages: list[BaseMessage]) -> AIMessage | Json:
         self.calls[route] = self.calls.get(route, 0) + 1
+        self.inputs.setdefault(route, []).append(messages[-1].text)
         if route == "supervisor":
             return {"agents": self.agents}
         if route == "writer":
             return {"fields": self.draft}
         if route == "reviewer":
             return self.reviews.pop(0) if len(self.reviews) > 1 else self.reviews[0]
+        if route == "assessor":
+            return self.assessment
         return await self._evidence(messages)
 
     async def _evidence(self, messages: list[BaseMessage]) -> AIMessage:
@@ -236,6 +276,8 @@ class Script:
             if self._barrier is None:
                 self._barrier = asyncio.Barrier(self.parallel)
             await asyncio.wait_for(self._barrier.wait(), timeout=2)
+            return AIMessage("", tool_calls=TOOL_CALLS[agent])
+        if agent in self.looping:
             return AIMessage("", tool_calls=TOOL_CALLS[agent])
         return AIMessage(json.dumps({"items": FINDINGS[agent]}))
 

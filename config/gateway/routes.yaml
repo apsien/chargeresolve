@@ -1,6 +1,6 @@
 # Model gateway routes. Callers name a route; the gateway picks the model.
 #
-# kind: generate (the default; Claude), embed, or rerank (Voyage AI; none yet).
+# kind: generate (the default; Claude), embed, or rerank (Voyage AI).
 #
 # Each target is tried up to max_attempts times (retryable errors only), then the next
 # fallback. The first fallback of each generate route is the same model on Bedrock, used only
@@ -19,7 +19,8 @@ routes:
     max_tokens: 256
 
   # The dispute graph (apps/agents). The supervisor and the evidence agents read and pick;
-  # the writer and the reviewer write and check the response.
+  # the assessor weighs fight or accept; the writer and the reviewer write and check the
+  # response.
   supervisor:
     primary: { platform: anthropic, model: claude-haiku-5-5, effort: low }
     fallbacks:
@@ -31,6 +32,12 @@ routes:
     fallbacks:
       - { platform: bedrock, model: claude-haiku-5-5, effort: low }
     timeout_s: 60
+    max_tokens: 4096
+  assessor:
+    primary: { platform: anthropic, model: claude-sonnet-5-5, effort: medium }
+    fallbacks:
+      - { platform: bedrock, model: claude-sonnet-5-5, effort: medium }
+    timeout_s: 120
     max_tokens: 4096
   writer:
     primary: { platform: anthropic, model: claude-sonnet-5-5, effort: medium }
@@ -44,3 +51,15 @@ routes:
       - { platform: bedrock, model: claude-sonnet-5-5, effort: medium }
     timeout_s: 120
     max_tokens: 4096
+
+  # The networks' rules (config/rules/networks/): embedded for search by meaning, and the
+  # merged results reranked. Rules ingested with one model can only be searched with it.
+  rules_embed:
+    kind: embed
+    primary: { platform: voyage, model: voyage-4 }
+    dimensions: 1024
+    timeout_s: 30
+  rules_rerank:
+    kind: rerank
+    primary: { platform: voyage, model: rerank-3 }
+    timeout_s: 30

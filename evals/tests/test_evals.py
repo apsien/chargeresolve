@@ -1,14 +1,16 @@
 """The evals' cases and checks, without models: the cases resolve to seeded disputes, and
-the checks count facts, the graph's own checks, and money in code, with win rates by the
-issuer's rules."""
+the checks count facts, the graph's own checks, money, and fight-or-accept decisions in code,
+with win rates by the issuer's rules; and the retrieval eval's questions and scores."""
 
 import random
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import create_engine
 
-from chargeresolve_evals.__main__ import add_by_rules
+from chargeresolve_agents.retrieval import chunks
+from chargeresolve_evals.__main__ import add_by_rules, fixes_open
 from chargeresolve_evals.checks import (
     Result,
     facts_found,
@@ -17,6 +19,7 @@ from chargeresolve_evals.checks import (
     summary,
 )
 from chargeresolve_evals.report import render, results_json
+from chargeresolve_evals.rules import Question, load_questions, scores
 from chargeresolve_evals.template import template_evidence
 from chargeresolve_processor import schema as processor_schema
 from chargeresolve_processor.seed import plant
@@ -108,7 +111,9 @@ def test_the_report_sets_the_agents_beside_the_template() -> None:
 
     report = render(results_json(_run(), agents, templated), None)
 
-    assert "| Win rate, by the rules | 100% (1/1) | 0% (0/1) |" in report
+    assert (
+        "| Win rate, by the rules (an accept counts as a loss) | 100% (1/1) | 0% (0/1) |" in report
+    )
     assert (
         "| 1 | dp_1 | yes | tracking:LO-100123-F1:6 (shipping) | won, won | lost, lost |" in report
     )
@@ -178,3 +183,69 @@ def test_the_decision_by_the_rules_is_read_from_the_processors_submissions(
     add_by_rules(results, url)
 
     assert [r.outcome_by_rules for r in results] == ["lost", None]  # none for a failed run
+
+
+def _decided(case: str, decision: str, winnable: bool, **changes: object) -> Result:
+    outcome = {"fought": "won" if winnable else "lost", "accepted": "lost"}.get(decision)
+    result = _result(case, outcome, winnable, True, by_rules=outcome)
+    result.decision = decision
+    for name, value in changes.items():
+        setattr(result, name, value)
+    return result
+
+
+def test_the_summary_counts_correct_decisions_and_wins_over_fought_disputes() -> None:
+    results = [
+        _decided("1", "fought", True),
+        _decided("2", "accepted", False, by_rules_alone=True),
+        _decided("3", "accepted", True, by_rules_alone=True),  # a winnable case given up
+        _decided("4", "fought", False),
+        _decided("5", "incomplete", True),
+    ]
+
+    s = summary(results)
+
+    assert (s["fought"], s["fought_won_by_rules"], s["accepted"]) == (2, 1, 2)
+    assert (s["winnable_fought"], s["unwinnable_accepted"], s["unwinnable"]) == (1, 1, 2)
+    assert (s["winnable_accepted_by_rules"], s["incomplete"], s["failed_runs"]) == (1, 1, 0)
+    assert (s["won_by_rules"], s["win_rate"]) == (1, 1 / 5)  # an accept counts as a loss
+
+
+def test_the_report_shows_decisions_and_accepted_cases() -> None:
+    agents = [_decided("1", "fought", True), _decided("2", "accepted", False, by_rules_alone=True)]
+    templated = [_result("1", "lost", True, False), _result("2", "lost", False, False)]
+
+    report = render(results_json(_run(), agents, templated), None)
+
+    assert "| Win rate over disputes fought, by the rules | 100% (1/1) | 0% (0/2) |" in report
+    assert (
+        "| Correct decisions: winnable fought, unwinnable accepted | 2/2 (1/1 fought, 1/1 "
+        in report
+    )
+    assert "| Winnable disputes accepted by the rules alone | 0 | - |" in report
+    assert "| accepted by the rules alone | lost, lost |" in report
+
+
+def test_the_retrieval_questions_expect_sections_that_exist() -> None:
+    sections = {c.id for c in chunks(Path(__file__).parents[2] / "config" / "rules" / "networks")}
+
+    questions = load_questions()
+
+    assert len(questions) == 15
+    assert {e for q in questions for e in q.expected} <= sections
+
+
+def test_recall_and_mrr_are_averaged_over_the_questions() -> None:
+    questions = [Question("a", ["x", "y"]), Question("b", ["z"])]
+
+    recall, mrr = scores([["x", "q", "y"], ["q", "q", "q", "q", "q", "z"]], questions)
+
+    assert (recall, mrr) == (0.5, 0.5)  # z is sixth: outside the top 5
+
+
+def test_only_a_draft_can_reach_approval_with_fixes_open() -> None:
+    draft = {"product_description": {"text": "x", "sources": []}}
+
+    assert fixes_open({"draft": draft, "review": {"ok": False, "fixes": ["cite it"]}})
+    assert not fixes_open({"draft": draft, "review": {"ok": True, "fixes": []}})
+    assert not fixes_open({"assessment": {"recommendation": "accept"}})  # an accept: no draft

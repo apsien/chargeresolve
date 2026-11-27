@@ -301,5 +301,5 @@ def test_the_merchants_settings_load() -> None:
 
     tenants = load_tenants(CONFIG_DIR.parent / "merchants", config)
 
-    assert sorted(tenants) == [OUTDOOR]
+    assert sorted(tenants) == ["chargeresolve", OUTDOOR]  # the system tenant, and the merchant
     assert tenants[OUTDOOR].budgets.daily.hard_usd == Decimal(5)

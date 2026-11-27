@@ -93,7 +93,7 @@ class DisputeRun(Base):
     state. The submission's idempotency key is `<dispute_id>:round-<n>`, so a round is
     submitted at most once however many runs it takes.
 
-    status: running, awaiting_approval, submitted, dropped, failed, or expired.
+    status: running, awaiting_approval, submitted, accepted, dropped, failed, or expired.
     status_changed_at is also touched after each step of the graph, so a slow but live run
     isn't taken for a crashed one. version is the commit the run ran with.
     """
@@ -121,8 +121,11 @@ class Decision(Base):
     sent. Written before the processor is called, with answer empty, and completed with the
     processor's answer after; code fills an empty answer once and changes nothing else.
 
-    decision: approve, edit, drop (and accept, fight from step 2).
+    decision: approve, edit, drop, accept, or fight.
     decided_by: the analyst's name, policy:<rule>, or deadline.
+    recommendation: fight or accept, as recommended to the analyst; none when the round was
+    incomplete. assessment: {reason, sources, by: rules | assessor}, so overrides can be
+    counted.
     answer: empty while the processor is called; answered, none_needed, not_sent, or
     closed_elsewhere. Text that may quote a customer is masked.
     """
@@ -146,3 +149,5 @@ class Decision(Base):
     answer: Mapped[str | None]
     processor_answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recommendation: Mapped[str | None]
+    assessment: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

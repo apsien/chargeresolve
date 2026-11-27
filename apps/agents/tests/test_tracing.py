@@ -80,9 +80,11 @@ async def test_a_round_is_one_tree_of_agents_and_tools(
     assert [s.name for s in kept.values() if s.parent and _parent(s, kept) is None] == []
     children = sorted(s.name for s in kept.values() if _parent(s, kept) is root)
     assert children == [
+        "assess",
         "conversations",
         "decision",
         "history",
+        "network_rules",
         "order",
         "reviewer",
         "shipping",

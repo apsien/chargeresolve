@@ -2,12 +2,19 @@
 
 chargeresolve disputes                        the merchant's disputes, their deadlines, and
                                               their latest runs; settles unfinished runs
-chargeresolve run <dispute_id>                runs a new draft to approval and shows it
+chargeresolve run <dispute_id>                runs a new round to approval: shows the
+                                              recommendation (fight or accept), and the
+                                              draft on fight
 chargeresolve decide <dispute_id> approve     submits the draft awaiting approval
-chargeresolve decide <dispute_id> drop        drops it; a later run starts a fresh draft
 chargeresolve decide <dispute_id> edit --file <fields.json>
                                               changes fields, then submits; the file maps
                                               field names to {"text", "sources"}
+chargeresolve decide <dispute_id> accept      accepts the dispute at the processor: it is
+                                              lost, and can't be undone
+chargeresolve decide <dispute_id> fight       when there is no draft (accept recommended,
+                                              or the round incomplete): writes one and
+                                              shows it for approval
+chargeresolve decide <dispute_id> drop        drops it; a later run starts afresh
 
 decide also takes --by <name> (who decided; the login name by default) and --reason "..."
 (optional, in a few words). After the deadline, only drop is accepted.
@@ -67,8 +74,8 @@ async def decide(
     thread_id = await w.rounds.awaiting(dispute_id)
     if thread_id is None:
         latest = await w.rounds.latest(dispute_id)
-        if latest is not None and latest.status == "submitted":
-            print(f"{dispute_id}: already submitted ({latest.thread_id}, {latest.outcome})")
+        if latest is not None and latest.status in ("submitted", "accepted"):
+            print(f"{dispute_id}: already {latest.status} ({latest.thread_id}, {latest.outcome})")
         else:
             print(f"{dispute_id}: no run awaiting approval")
         sys.exit(1)
@@ -89,6 +96,10 @@ async def decide(
         print(f"warning: {warning}")
     if view.status == "submitted":
         print(f"{view.thread_id}: submitted; the issuer decided: {view.outcome}")
+    elif view.status == "accepted":
+        print(f"{view.thread_id}: accepted; the dispute is lost, closed by the merchant")
+    elif view.status == "awaiting_approval":
+        _show_draft(view)
     elif view.status == "dropped":
         print(f"{view.thread_id}: dropped; nothing was submitted")
     else:
@@ -114,6 +125,10 @@ def _show_draft(view: RunView) -> None:
         print(f"  [{item['agent']}] {item['source']}: {item['finding']}")
     for item in state.get("dropped", []):
         print(f"  (not counted: {item['source']} came back from no tool) {item['finding']}")
+    _show_assessment(state.get("assessment") or {})
+    if not state.get("draft"):
+        print(f"\n{_awaiting(view, 'accept, fight, or drop')}")
+        return
     print("\nDraft")
     for name, field in state.get("draft", {}).items():
         print(f"  {name}  [{', '.join(field['sources'])}]")
@@ -123,10 +138,41 @@ def _show_draft(view: RunView) -> None:
     print(f"\nReview ({review.get('by')}, after {state.get('drafts')} draft(s)): {verdict}")
     for fix in review.get("fixes", []):
         print(f"  - {fix}")
+    print(f"\n{_awaiting(view, 'approve, edit, accept, or drop')}")
+
+
+def _show_assessment(assessment: Json) -> None:
+    found = assessment.get("rules") or {}
+    print("\nRules")
+    for r in found.get("requirements", []):
+        met = "met" if r["met"] else "not met"
+        sources = f" [{', '.join(r['sources'])}]" if r["sources"] else ""
+        print(f"  {r['name']}: {met}{sources}")
+    if found.get("messages"):
+        print(f"  customer messages: {', '.join(found['messages'])}")
+    for fact in found.get("against", []):
+        print(f"  against the store: {fact['fact']} [{', '.join(fact['sources'])}]")
+    recommendation = assessment.get("recommendation")
+    by = {"rules": "the rules alone", "assessor": "the assessor"}.get(assessment.get("by", ""))
+    if recommendation is None:
+        print(f"\nIncomplete: {assessment.get('reason')}; no recommendation")
+    else:
+        print(f"\nRecommendation: {recommendation} (by {by})")
+        print(f"  {assessment.get('reason')}")
+        if assessment.get("sources"):
+            print(f"  rests on: {', '.join(assessment['sources'])}")
+    for source in assessment.get("flagged", []):
+        print(f"  (not counted: {source} came back from no tool)")
+
+
+def _awaiting(view: RunView, choices: str) -> str:
     status = view.status.replace("_", " ")
-    if view.status == "awaiting_approval" and dispute.get("evidence_due_by"):
-        status += f": decide by {_deadline(dispute)} ({_time_left(dispute)} left)"
-    print(f"\n{status}")
+    dispute = view.state.get("dispute", {})
+    if view.status == "awaiting_approval":
+        status += f": {choices}"
+        if dispute.get("evidence_due_by"):
+            status += f", by {_deadline(dispute)} ({_time_left(dispute)} left)"
+    return status
 
 
 def _deadline(dispute: Json) -> str:
@@ -182,9 +228,11 @@ def main() -> None:
     commands.add_parser("disputes", help="the merchant's disputes")
     run_parser = commands.add_parser("run", help="run a new draft to approval")
     run_parser.add_argument("dispute_id")
-    decide_parser = commands.add_parser("decide", help="approve, edit, or drop the draft")
+    decide_parser = commands.add_parser(
+        "decide", help="approve, edit, accept, fight, or drop the round awaiting approval"
+    )
     decide_parser.add_argument("dispute_id")
-    decide_parser.add_argument("action", choices=("approve", "edit", "drop"))
+    decide_parser.add_argument("action", choices=("approve", "edit", "accept", "fight", "drop"))
     decide_parser.add_argument("--file", type=Path)
     decide_parser.add_argument("--by", default=getpass.getuser(), help="who decided")
     decide_parser.add_argument("--reason", help="why, in a few words (optional)")

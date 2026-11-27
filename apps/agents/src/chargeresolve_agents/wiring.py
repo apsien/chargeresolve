@@ -1,5 +1,5 @@
 """The real systems for the graph: the MCP servers through the reviewed tool copies, the
-model gateway, and Postgres for the runs and the checkpoints."""
+model gateway, and Postgres for the runs, the checkpoints, and the networks' rules."""
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import McpTools, load_pins
 from chargeresolve_adapters.settings import Settings as AdapterSettings
-from chargeresolve_agents import graph
+from chargeresolve_agents import graph, retrieval, rules
 from chargeresolve_agents.chat_model import GatewayChatModel
 from chargeresolve_agents.rounds import Rounds
 from chargeresolve_agents.settings import Settings
@@ -77,6 +77,10 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
         def model(route: str) -> GatewayChatModel:
             return GatewayChatModel(http=gateway, route=route, tenant_id=settings.merchant)
 
+        engine = create_async_engine(settings.database_url)
+        stack.push_async_callback(engine.dispose)
+        search = retrieval.RulesSearch(engine, retrieval.Gateway(gateway, settings.merchant))
+
         systems = graph.Systems(
             store=store,
             processor=processor,
@@ -84,6 +88,8 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             support=support,
             model=model,
             minimum=graph.load_minimum(settings.rules_dir / "agents.yaml"),
+            requirements=rules.load_requirements(settings.rules_dir / "requirements.yaml"),
+            rules_search=search.search,
         )
         url = make_url(settings.database_url)
         checkpointer = await stack.enter_async_context(
@@ -92,8 +98,6 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             )
         )
         await checkpointer.setup()  # its own tables, created once
-        engine = create_async_engine(settings.database_url)
-        stack.push_async_callback(engine.dispose)
         rounds = Rounds(engine, systems, checkpointer, settings.merchant)
         yield Wired(rounds=rounds, systems=systems)
 
