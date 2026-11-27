@@ -4,7 +4,8 @@ COMPOSE := docker compose -f infra/compose/docker-compose.yml
 TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4328 CHARGERESOLVE_LOG_FORMAT=json)
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
-.PHONY: install up down logs migrate seed run-gateway run-store run-processor mcp-pin \
+.PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
+	run-support mcp-pin \
 	smoke-llm evals lint fmt typecheck test check
 
 install:
@@ -48,10 +49,16 @@ run-store:
 run-processor:
 	$(TELEMETRY) uv run uvicorn chargeresolve_processor.main:app --reload --port 8103
 
+run-carrier:
+	$(TELEMETRY) uv run uvicorn chargeresolve_carrier.main:app --reload --port 8104
+
+run-support:
+	$(TELEMETRY) uv run uvicorn chargeresolve_support.main:app --reload --port 8105
+
 # The MCP servers' tools against their reviewed copies (config/mcp/<server>.json): shows the
-# differences; WRITE=1 makes the live tools the reviewed copy. Needs the store and processor
-# running, with STORE_MCP_TOKENS and PROCESSOR_MCP_TOKENS in .env.
-# make mcp-pin [SERVER=store|processor] [WRITE=1]
+# differences; WRITE=1 makes the live tools the reviewed copy. Needs the four servers running,
+# with STORE_MCP_TOKENS, PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS, and SUPPORT_MCP_TOKENS in .env.
+# make mcp-pin [SERVER=store|processor|carrier|support] [WRITE=1]
 mcp-pin:
 	uv run python -m chargeresolve_adapters.mcp_pin $(if $(SERVER),--server $(SERVER)) $(if $(WRITE),--write)
 
@@ -60,7 +67,7 @@ mcp-pin:
 smoke-llm:
 	uv run python -m chargeresolve_gateway.smoke
 
-# The dispute evals against the running services (model calls: about $0.30). Re-seeds.
+# The dispute evals against the running services (model calls: about $1.05). Re-seeds.
 # BASELINE=write makes this run the baseline in evals/baselines/.
 evals:
 	uv run python -m chargeresolve_evals $(if $(BASELINE),--write-baseline)

@@ -25,6 +25,7 @@ members = [
     "chargeresolve",
     "chargeresolve-adapters",
     "chargeresolve-agents",
+    "chargeresolve-carrier",
     "chargeresolve-db",
     "chargeresolve-domain",
     "chargeresolve-evals",
@@ -32,6 +33,7 @@ members = [
     "chargeresolve-pii",
     "chargeresolve-processor",
     "chargeresolve-store",
+    "chargeresolve-support",
     "chargeresolve-telemetry",
 ]
 
@@ -316,6 +318,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "chargeresolve-adapters" },
     { name = "chargeresolve-agents" },
+    { name = "chargeresolve-carrier" },
     { name = "chargeresolve-db" },
     { name = "chargeresolve-domain" },
     { name = "chargeresolve-evals" },
@@ -323,6 +326,7 @@ dependencies = [
     { name = "chargeresolve-pii" },
     { name = "chargeresolve-processor" },
     { name = "chargeresolve-store" },
+    { name = "chargeresolve-support" },
     { name = "chargeresolve-telemetry" },
 ]
 
@@ -340,6 +344,7 @@ dev = [
 requires-dist = [
     { name = "chargeresolve-adapters", editable = "libs/adapters" },
     { name = "chargeresolve-agents", editable = "apps/agents" },
+    { name = "chargeresolve-carrier", editable = "apps/carrier" },
     { name = "chargeresolve-db", editable = "libs/db" },
     { name = "chargeresolve-domain", editable = "libs/domain" },
     { name = "chargeresolve-evals", editable = "evals" },
@@ -347,6 +352,7 @@ requires-dist = [
     { name = "chargeresolve-pii", editable = "libs/pii" },
     { name = "chargeresolve-processor", editable = "apps/processor" },
     { name = "chargeresolve-store", editable = "apps/store" },
+    { name = "chargeresolve-support", editable = "apps/support" },
     { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
 ]
 
@@ -418,6 +424,35 @@ requires-dist = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "sqlalchemy" },
+]
+
+[[package]]
+name = "chargeresolve-carrier"
+version = "0.1.0"
+source = { editable = "apps/carrier" }
+dependencies = [
+    { name = "chargeresolve-store" },
+    { name = "chargeresolve-telemetry" },
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "mcp" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "chargeresolve-store", editable = "apps/store" },
+    { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "psycopg", extras = ["binary"] },
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extras = ["standard"] },
 ]
 
 [[package]]
@@ -524,7 +559,9 @@ name = "chargeresolve-processor"
 version = "0.1.0"
 source = { editable = "apps/processor" }
 dependencies = [
+    { name = "chargeresolve-carrier" },
     { name = "chargeresolve-store" },
+    { name = "chargeresolve-support" },
     { name = "chargeresolve-telemetry" },
     { name = "fastapi" },
     { name = "httpx2" },
@@ -538,7 +575,9 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "chargeresolve-carrier", editable = "apps/carrier" },
     { name = "chargeresolve-store", editable = "apps/store" },
+    { name = "chargeresolve-support", editable = "apps/support" },
     { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
     { name = "fastapi" },
     { name = "httpx2" },
@@ -575,6 +614,35 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"] },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extras = ["standard"] },
+]
+
+[[package]]
+name = "chargeresolve-support"
+version = "0.1.0"
+source = { editable = "apps/support" }
+dependencies = [
+    { name = "chargeresolve-store" },
+    { name = "chargeresolve-telemetry" },
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "mcp" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "chargeresolve-store", editable = "apps/store" },
+    { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "psycopg", extras = ["binary"] },
+    { name = "pydantic-settings" },
     { name = "sqlalchemy" },
     { name = "uvicorn", extras = ["standard"] },
 ]

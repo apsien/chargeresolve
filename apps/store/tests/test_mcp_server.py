@@ -81,7 +81,13 @@ async def test_the_tools_are_as_reviewed(app: FastAPI) -> None:
 
     assert differences(load_pins(PINS), listed) == {}
     hints = {tool.name: tool.annotations.read_only_hint for tool in listed if tool.annotations}
-    assert hints == {"get_order": True, "get_shipment_tracking": True, "list_recent_orders": True}
+    assert hints == {
+        "get_order": True,
+        "get_shipment_tracking": True,
+        "list_recent_orders": True,
+        "get_product": True,
+        "get_policy": True,
+    }
 
 
 @pytest.mark.anyio
@@ -148,3 +154,33 @@ async def test_the_stores_faults_reach_the_tools(engine: Engine, outdoor: Datase
         )
 
     assert _error(result)["code"] == "unavailable"
+
+
+@pytest.mark.anyio
+async def test_an_order_shows_its_tracking_numbers_and_accepted_policies(
+    app: FastAPI, outdoor: Dataset
+) -> None:
+    shipped = outdoor.fulfillments[0]
+
+    result = await _call(app, "get_order", {"order_id": shipped["order_id"]}, TOKENS["outdoor"])
+
+    view = result.structured_content
+    assert view["shipments"][0]["tracking_number"] == shipped["tracking_number"]
+    assert view["shipments"][0]["shipment_id"] == shipped["id"]
+    assert [p["policy_id"] for p in view["accepted_policies"]] == ["refunds", "returns", "shipping"]
+
+
+@pytest.mark.anyio
+async def test_a_product_and_a_policy_are_shown_as_the_customer_saw_them(
+    app: FastAPI, outdoor: Dataset
+) -> None:
+    sku = outdoor.products[0]["sku"]
+
+    product = await _call(app, "get_product", {"sku": sku}, TOKENS["outdoor"])
+    policy = await _call(app, "get_policy", {"name": "returns"}, TOKENS["outdoor"])
+    missing = await _call(app, "get_policy", {"name": "warranty"}, TOKENS["outdoor"])
+
+    assert product.structured_content["description"] == outdoor.products[0]["description"]
+    assert policy.structured_content["policy_id"] == "returns"
+    assert "30 days" in policy.structured_content["text"]
+    assert _error(missing)["code"] == "not_found"

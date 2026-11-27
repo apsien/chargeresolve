@@ -6,7 +6,8 @@ automatically, submit, and read the issuer's decision, by its rules and after it
 (from the processor's records, which only the evals read). Prints the report and writes it
 to evals/reports/; with --write-baseline the run also becomes evals/baselines/disputes.json.
 
-Model calls cost about $0.03 a case for the agents; the template makes none.
+Model calls cost about $0.05 a case for the agents (20 cases, about $1.05); the template
+makes none.
 """
 
 import argparse

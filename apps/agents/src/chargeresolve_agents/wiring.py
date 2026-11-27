@@ -57,12 +57,31 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             adapters,
         )
 
+        carrier = await _tools(
+            stack,
+            adapters.carrier_url,
+            adapters.carrier_mcp_tokens,
+            settings.merchant,
+            "carrier",
+            adapters,
+        )
+        support = await _tools(
+            stack,
+            adapters.support_url,
+            adapters.support_mcp_tokens,
+            settings.merchant,
+            "support",
+            adapters,
+        )
+
         def model(route: str) -> GatewayChatModel:
             return GatewayChatModel(http=gateway, route=route, tenant_id=settings.merchant)
 
         systems = graph.Systems(
             store=store,
             processor=processor,
+            carrier=carrier,
+            support=support,
             model=model,
             minimum=graph.load_minimum(settings.rules_dir / "agents.yaml"),
         )

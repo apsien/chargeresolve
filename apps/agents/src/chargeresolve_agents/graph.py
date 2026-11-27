@@ -3,9 +3,10 @@ person's approval in between.
 
 1. supervisor: reads the dispute and chooses the evidence agents to run. The reason code's
    minimum set (config/rules/agents.yaml) always runs; the supervisor may add others.
-2. evidence agents, in parallel (order, shipping, history): each a tool-calling agent with
-   its own tools and a limit of 8 steps, reporting evidence items. An item counts only if
-   its source id came back from a tool the agent called (checked in code).
+2. evidence agents, in parallel (order, shipping, conversations, history): each a
+   tool-calling agent with its own tools and a limit of 8 steps, reporting evidence items.
+   An item counts only if its source id came back from a tool the agent called (checked in
+   code).
 3. writer: fills the processor's evidence fields from the evidence, citing source ids.
 4. reviewer: a citation to an unknown source, or a field without one, fails in code;
    otherwise the model checks each claim against what it cites. The writer is sent back at
@@ -49,16 +50,22 @@ from chargeresolve_agents.tools import ToolCaller, call_tool, langchain_tools, s
 from chargeresolve_telemetry import TRACER
 
 Json = dict[str, Any]
-AgentName = Literal["order", "shipping", "history"]
+AgentName = Literal["order", "shipping", "conversations", "history"]
 FieldName = Literal[
     "product_description",
     "customer_communication",
+    "customer_name",
+    "customer_email_address",
+    "billing_address",
     "shipping_carrier",
     "shipping_tracking_number",
     "shipping_date",
     "shipping_address",
     "refund_policy",
+    "refund_policy_disclosure",
     "refund_refusal_explanation",
+    "duplicate_charge_id",
+    "duplicate_charge_explanation",
     "uncategorized_text",
 ]
 MAX_STEPS = 8  # model calls per evidence agent
@@ -69,11 +76,14 @@ BeforeSubmit = Callable[[str, str, str], Awaitable[Json | None]]
 
 @dataclass(frozen=True)
 class Systems:
-    """What the graph works with: the store's and the processor's tools, a chat model per
-    gateway route, and the evidence agents each reason code always runs."""
+    """What the graph works with: the store's, the processor's, the carrier's, and the
+    support desk's tools, a chat model per gateway route, and the evidence agents each reason
+    code always runs."""
 
     store: ToolCaller
     processor: ToolCaller
+    carrier: ToolCaller
+    support: ToolCaller
     model: Callable[[str], BaseChatModel]
     minimum: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
@@ -98,8 +108,26 @@ class AgentSpec:
 
 
 AGENTS: dict[str, AgentSpec] = {
-    "order": AgentSpec(prompts.ORDER, (("store", "get_order"),)),
-    "shipping": AgentSpec(prompts.SHIPPING, (("store", "get_shipment_tracking"),)),
+    "order": AgentSpec(
+        prompts.ORDER,
+        (("store", "get_order"), ("store", "get_product"), ("store", "get_policy")),
+    ),
+    "shipping": AgentSpec(
+        prompts.SHIPPING,
+        (
+            ("store", "get_order"),
+            ("carrier", "get_tracking"),
+            ("carrier", "get_proof_of_delivery"),
+        ),
+    ),
+    "conversations": AgentSpec(
+        prompts.CONVERSATIONS,
+        (
+            ("support", "list_conversations"),
+            ("support", "get_conversation"),
+            ("store", "get_order"),
+        ),
+    ),
     "history": AgentSpec(
         prompts.HISTORY,
         (("store", "get_order"), ("store", "list_recent_orders"), ("processor", "get_charge")),
@@ -174,7 +202,12 @@ def build(
     checkpointer: BaseCheckpointSaver[Any] | None,
     before_submit: BeforeSubmit | None = None,
 ) -> CompiledStateGraph:  # type: ignore[type-arg]
-    servers = {"store": systems.store, "processor": systems.processor}
+    servers = {
+        "store": systems.store,
+        "processor": systems.processor,
+        "carrier": systems.carrier,
+        "support": systems.support,
+    }
 
     async def supervisor(state: RoundState) -> RoundState:
         dispute_id = state["dispute_id"]

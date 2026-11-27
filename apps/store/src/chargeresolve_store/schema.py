@@ -26,10 +26,22 @@ products = Table(
     Column("sku", String, primary_key=True),
     Column("store", String, nullable=False, index=True),
     Column("name", String, nullable=False),
+    Column("description", String, nullable=False),
     Column("category", String, nullable=False),
     Column("price_cents", Integer, nullable=False),
     Column("final_sale", Boolean, nullable=False),
     Column("warranty_months", Integer, nullable=False),
+)
+
+# The store's policies (returns, refunds, shipping), as the customer saw them at checkout.
+policies = Table(
+    "policies",
+    metadata,
+    Column("store", String, primary_key=True),
+    Column("name", String, primary_key=True),
+    Column("version", String, nullable=False),
+    Column("text", String, nullable=False),
+    Column("effective_from", Date, nullable=False),
 )
 
 customers = Table(
@@ -69,6 +81,16 @@ order_lines = Table(
     Column("sku", String, ForeignKey("products.sku"), nullable=False),
     Column("quantity", Integer, nullable=False),
     Column("unit_price_cents", Integer, nullable=False),
+)
+
+# The policies each customer accepted at checkout.
+order_policies = Table(
+    "order_policies",
+    metadata,
+    Column("order_id", String, ForeignKey("orders.id"), primary_key=True),
+    Column("policy", String, primary_key=True),
+    Column("version", String, nullable=False),
+    Column("accepted_at", DateTime(timezone=True), nullable=False),
 )
 
 fulfillments = Table(

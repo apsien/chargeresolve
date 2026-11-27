@@ -1,12 +1,12 @@
 """Shows how an MCP server's tools differ from their reviewed copy, and with --write makes
 the live tools the reviewed copy (`make mcp-pin`, `make mcp-pin WRITE=1`).
 
-python -m chargeresolve_adapters.mcp_pin [--server store|processor] [--write]
+python -m chargeresolve_adapters.mcp_pin [--server store|processor|carrier|support] [--write]
 
 Read the differences before writing: the descriptions are what the model reads, and the
-schemas what it may send and gets back. Each server is the one at STORE_URL or
-PROCESSOR_URL, called with the sample merchant's token from STORE_MCP_TOKENS or
-PROCESSOR_MCP_TOKENS. Without --server, both.
+schemas what it may send and gets back. Each server is the one at STORE_URL, PROCESSOR_URL,
+CARRIER_URL, or SUPPORT_URL, called with the sample merchant's token from STORE_MCP_TOKENS,
+PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS, or SUPPORT_MCP_TOKENS. Without --server, all four.
 """
 
 import argparse
@@ -24,12 +24,15 @@ from chargeresolve_adapters.settings import Settings
 
 MERCHANT = "larkfield-outdoor"
 STORE = "outdoor"
+SERVERS = ("store", "processor", "carrier", "support")
 
 
 async def pin(server: str, settings: Settings, write: bool) -> None:
     url, tokens, key = {
         "store": (settings.store_url, settings.store_mcp_tokens, STORE),
         "processor": (settings.processor_url, settings.processor_mcp_tokens, MERCHANT),
+        "carrier": (settings.carrier_url, settings.carrier_mcp_tokens, MERCHANT),
+        "support": (settings.support_url, settings.support_mcp_tokens, MERCHANT),
     }[server]
     token: SecretStr | None = tokens.get(key)
     if token is None:
@@ -74,11 +77,11 @@ def _write(path: Path, server: str, tools: list[dict[str, object]]) -> None:
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server", choices=("store", "processor"))
+    parser.add_argument("--server", choices=SERVERS)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     settings = Settings()
-    for server in [args.server] if args.server else ["store", "processor"]:
+    for server in [args.server] if args.server else SERVERS:
         await pin(server, settings, args.write)
 
 

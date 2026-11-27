@@ -56,6 +56,8 @@ def render(results: Json, baseline: Json | None) -> str:
         f"| Drafts reaching approval with fixes open | {agents['fixes_open']} | - |",
         f"| Failed runs | {agents['failed_runs']} | {template['failed_runs']} |",
         "",
+        *_by_reason(results),
+        "",
         "| Case | Dispute | Winnable | Deciding facts (found by) | Agents: rules, final "
         "| Template: rules, final |",
         "|---|---|---|---|---|---|",
@@ -74,6 +76,30 @@ def render(results: Json, baseline: Json | None) -> str:
     if baseline is not None:
         lines += ["", *_compared(baseline, agents)]
     return "\n".join(lines) + "\n"
+
+
+def _by_reason(results: Json) -> list[str]:
+    """A row per reason code: wins by the rules, and deciding facts found."""
+    lines = [
+        "| Reason code | Agents: won by the rules | Template: won by the rules "
+        "| Deciding facts found |",
+        "|---|---|---|---|",
+    ]
+    codes = dict.fromkeys(r["reason_code"] for r in results["agents"])
+    for code in codes:
+        agents = [r for r in results["agents"] if r["reason_code"] == code]
+        template = [r for r in results["template"] if r["reason_code"] == code]
+        decisive = [f for r in agents for f in r["facts"] if f["decisive"]]
+        found = sum(1 for f in decisive if f["found_by"])
+        lines.append(
+            f"| {code} | {_won(agents)}/{len(agents)} | {_won(template)}/{len(template)} "
+            f"| {found}/{len(decisive)} |"
+        )
+    return lines
+
+
+def _won(results: list[Json]) -> int:
+    return sum(1 for r in results if r["outcome_by_rules"] == "won")
 
 
 def _compared(baseline: Json, agents: Json) -> list[str]:

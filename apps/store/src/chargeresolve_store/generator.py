@@ -11,7 +11,7 @@ and reports them in `Dataset.scenarios`.
 import random
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from faker import Faker
@@ -60,6 +60,29 @@ SCENARIO_COUNTS = {
 }
 FREQUENT_REFUNDER_REFUNDS = 3
 
+POLICY_VERSION = "2026-03"
+POLICY_EFFECTIVE = date(2026, 3, 1)
+POLICIES = {
+    "returns": (
+        "Returns: unused items in their original packaging can be returned within 30 days of "
+        "delivery. Start a return from your order page to get a prepaid label. Final-sale "
+        "items can't be returned. Items that are used, damaged after delivery, or returned "
+        "after 30 days are not accepted."
+    ),
+    "refunds": (
+        "Refunds: we refund a return to the original card within 5 business days of receiving "
+        "the items at our warehouse. A return that is started but never received is not "
+        "refunded. Shipping costs are refunded only when the item arrived damaged or wrong. "
+        "Damaged items must be reported within 7 days of delivery, with a photo."
+    ),
+    "shipping": (
+        "Shipping: orders ship from Reno, NV within 2 business days, by UPS, FedEx, or USPS, "
+        "with tracking. A package is delivered once the carrier records its delivery at the "
+        "shipping address; we may require a signature for valuable orders. Report a missing "
+        "package within 14 days of its delivery date."
+    ),
+}
+
 
 @dataclass
 class Dataset:
@@ -67,6 +90,8 @@ class Dataset:
     customers: list[Row] = field(default_factory=list)
     orders: list[Row] = field(default_factory=list)
     order_lines: list[Row] = field(default_factory=list)
+    policies: list[Row] = field(default_factory=list)
+    order_policies: list[Row] = field(default_factory=list)
     fulfillments: list[Row] = field(default_factory=list)
     tracking_events: list[Row] = field(default_factory=list)
     refunds: list[Row] = field(default_factory=list)
@@ -106,6 +131,7 @@ class _Generator:
 
     def run(self) -> Dataset:
         self._products()
+        self._policies()
         self._customers()
         specs = self._order_specs()
         # Build in chronological order so order ids increase with time, as in a real store.
@@ -121,16 +147,31 @@ class _Generator:
                 low, high = category.price_range
                 price_cents = self.rng.randrange(low, high + 1, 5) * 100 - 5
                 for n_variant, variant in enumerate(category.variants(), start=1):
+                    name = f"{model} - {variant}" if variant else model
+                    final_sale = self.rng.random() < 0.05
                     row: Row = {
                         "sku": f"{self.store.prefix}-{category.code}-{n_model:02d}{n_variant:02d}",
                         "store": self.store.code,
-                        "name": f"{model} - {variant}" if variant else model,
+                        "name": name,
+                        "description": _description(name, category.name, final_sale),
                         "category": category.name,
                         "price_cents": price_cents,
-                        "final_sale": self.rng.random() < 0.05,
+                        "final_sale": final_sale,
                         "warranty_months": category.warranty_months,
                     }
                     self.data.products.append(row)
+
+    def _policies(self) -> None:
+        for name, text in POLICIES.items():
+            self.data.policies.append(
+                {
+                    "store": self.store.code,
+                    "name": name,
+                    "version": POLICY_VERSION,
+                    "text": text,
+                    "effective_from": POLICY_EFFECTIVE,
+                }
+            )
 
     def _customers(self) -> None:
         for i in range(1, self.n_customers + 1):
@@ -224,6 +265,15 @@ class _Generator:
             "cancelled_at": None,
         }
         self.data.orders.append(order)
+        for policy in POLICIES:  # accepted at checkout
+            self.data.order_policies.append(
+                {
+                    "order_id": order_id,
+                    "policy": policy,
+                    "version": POLICY_VERSION,
+                    "accepted_at": spec.placed_at,
+                }
+            )
         if spec.scenario in self.data.scenarios:
             self.data.scenarios[spec.scenario].append(order_id)
 
@@ -367,3 +417,9 @@ class _Generator:
         if carrier == "FedEx":
             return "".join(self.rng.choices(digits, k=12))
         return "9400" + "".join(self.rng.choices(digits, k=18))
+
+
+def _description(name: str, category: str, final_sale: bool) -> str:
+    """The product page's description, as the customer saw it."""
+    text = f"{name}, from our {category.lower()} range: as pictured, new, in its original box."
+    return text + (" Final sale: not returnable." if final_sale else "")

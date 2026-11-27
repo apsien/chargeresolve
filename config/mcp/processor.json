@@ -151,7 +151,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "A charge: amount and refunds, the card's brand, last four digits, and fingerprint, the billing address and CVC checks, and the other charges on the same card with whether each was disputed. Never a full card number.",
+      "description": "A charge: amount and refunds, the card's brand, last four digits, and fingerprint, the billing address and CVC checks, the IP address the order was placed from, and the other charges on the same card with their IP addresses and whether each was disputed. Never a full card number.",
       "inputSchema": {
         "properties": {
           "charge_id": {
@@ -187,6 +187,10 @@
                 "title": "Disputed",
                 "type": "boolean"
               },
+              "ip_address": {
+                "title": "Ip Address",
+                "type": "string"
+              },
               "order_id": {
                 "title": "Order Id",
                 "type": "string"
@@ -202,6 +206,7 @@
               "amount",
               "refunded",
               "charged_on",
+              "ip_address",
               "disputed"
             ],
             "title": "ChargeSummary",
@@ -241,6 +246,10 @@
             "title": "Cvc Check",
             "type": "string"
           },
+          "ip_address": {
+            "title": "Ip Address",
+            "type": "string"
+          },
           "order_id": {
             "title": "Order Id",
             "type": "string"
@@ -268,6 +277,7 @@
           "card_fingerprint",
           "address_check",
           "cvc_check",
+          "ip_address",
           "other_charges_same_card"
         ],
         "title": "ChargeView",
@@ -598,7 +608,62 @@
             "additionalProperties": false,
             "description": "The evidence fields a response can fill; each is optional.",
             "properties": {
+              "billing_address": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "customer_communication": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "customer_email_address": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "customer_name": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "duplicate_charge_explanation": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "duplicate_charge_id": {
                 "anyOf": [
                   {
                     "$ref": "#/$defs/EvidenceField"
@@ -621,6 +686,17 @@
                 "default": null
               },
               "refund_policy": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EvidenceField"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "refund_policy_disclosure": {
                 "anyOf": [
                   {
                     "$ref": "#/$defs/EvidenceField"

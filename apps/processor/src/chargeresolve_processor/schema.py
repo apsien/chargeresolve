@@ -24,6 +24,7 @@ charges = Table(
     Column("card_fingerprint", String, nullable=False, index=True),
     Column("address_check", String, nullable=False),  # pass, fail
     Column("cvc_check", String, nullable=False),  # pass, fail
+    Column("ip_address", String, nullable=False),  # where the order was placed from
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 

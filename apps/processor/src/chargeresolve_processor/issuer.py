@@ -2,10 +2,11 @@
 
 Each dispute has a hidden rule, planted by the seed with the facts that decide it:
 - `winnable`: whether any evidence can win it (a package delivered elsewhere can't);
-- `any_of_sources`: the evidence must cite at least one of these sources, for example the
-  tracking event that shows delivery, or the refund already given;
+- `any_of_sources`: the evidence must cite at least `min_sources` (default 1) of these
+  sources, for example the tracking event that shows delivery, or the refund already given;
 - `field` and `value`: optionally, a field that must be filled, and text it must contain
-  (for example the tracking number in `shipping_tracking_number`).
+  (for example the tracking number in `shipping_tracking_number`); a `value` with no `field`
+  must appear in any field (for example the name of who signed for the delivery).
 
 Then a share of decisions (`noise`) is flipped, as real issuers are not fully predictable.
 The flip is drawn from a generator seeded by the dispute id and the evidence's hash, so the
@@ -28,9 +29,13 @@ def by_the_rules(rule: Json, evidence: Json) -> Outcome:
     if not rule["winnable"]:
         return "lost"
     cited = {source for field in evidence.values() for source in field.get("sources", [])}
-    if not cited & set(rule["any_of_sources"]):
+    if len(cited & set(rule["any_of_sources"])) < rule.get("min_sources", 1):
         return "lost"
     field_name = rule.get("field")
+    value = rule.get("value")
+    if field_name is None and value is not None:
+        texts = (field.get("text", "") for field in evidence.values())
+        return "won" if any(value in text for text in texts) else "lost"
     if field_name is not None:
         field = evidence.get(field_name)
         if not field or not field.get("text", "").strip():

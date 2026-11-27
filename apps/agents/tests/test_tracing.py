@@ -80,6 +80,7 @@ async def test_a_round_is_one_tree_of_agents_and_tools(
     assert [s.name for s in kept.values() if s.parent and _parent(s, kept) is None] == []
     children = sorted(s.name for s in kept.values() if _parent(s, kept) is root)
     assert children == [
+        "conversations",
         "decision",
         "history",
         "order",
@@ -93,7 +94,9 @@ async def test_a_round_is_one_tree_of_agents_and_tools(
     assert parents == {"supervisor", "submit"}
     assert root.attributes is not None
     assert root.attributes["langfuse.session.id"] == f"{MERCHANT}:{DISPUTE_ID}"
-    assert _parent(by_name["get_shipment_tracking"], kept) is by_name["shipping"]
+    assert _parent(by_name["get_tracking"], kept) is by_name["shipping"]
+    assert _parent(by_name["get_proof_of_delivery"], kept) is by_name["shipping"]
+    assert _parent(by_name["get_conversation"], kept) is by_name["conversations"]
     assert _parent(by_name["get_charge"], kept) is by_name["history"]
     # The decision, in what would be another process, continues the round's trace.
     assert _parent(by_name["decision"], kept) is root
@@ -116,8 +119,9 @@ async def test_the_graphs_spans_carry_ids_and_counts_never_payloads(
     assert not [a for a in attributes for key in a if key.startswith("langfuse.observation.output")]
     shipping = next(s for s in kept if s.name == "shipping")
     assert shipping.attributes is not None
-    assert shipping.attributes["evidence.count"] == 1
-    assert list(shipping.attributes["evidence.sources"]) == ["tracking:LO-100123-F1:6"]  # type: ignore[arg-type]
+    assert shipping.attributes["evidence.count"] == 2
+    sources = list(shipping.attributes["evidence.sources"])  # type: ignore[arg-type]
+    assert sources == ["pod:LO-100123-F1", "tracking:LO-100123-F1:6"]
     texts = " ".join(str(v) for a in attributes for v in a.values())
     assert "Delivered to Denver" not in texts  # a finding
     assert "1ZABC, delivered." not in texts  # the draft

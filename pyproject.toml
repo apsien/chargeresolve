@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "chargeresolve-adapters",
     "chargeresolve-agents",
+    "chargeresolve-carrier",
     "chargeresolve-db",
     "chargeresolve-domain",
     "chargeresolve-evals",
@@ -13,6 +14,7 @@ dependencies = [
     "chargeresolve-pii",
     "chargeresolve-processor",
     "chargeresolve-store",
+    "chargeresolve-support",
     "chargeresolve-telemetry",
 ]
 
@@ -28,6 +30,7 @@ members = ["apps/*", "libs/*", "evals"]
 [tool.uv.sources]
 chargeresolve-adapters = { workspace = true }
 chargeresolve-agents = { workspace = true }
+chargeresolve-carrier = { workspace = true }
 chargeresolve-db = { workspace = true }
 chargeresolve-domain = { workspace = true }
 chargeresolve-evals = { workspace = true }
@@ -35,6 +38,7 @@ chargeresolve-gateway = { workspace = true }
 chargeresolve-pii = { workspace = true }
 chargeresolve-processor = { workspace = true }
 chargeresolve-store = { workspace = true }
+chargeresolve-support = { workspace = true }
 chargeresolve-telemetry = { workspace = true }
 
 [dependency-groups]
@@ -59,6 +63,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 known-first-party = [
     "chargeresolve_adapters",
     "chargeresolve_agents",
+    "chargeresolve_carrier",
     "chargeresolve_db",
     "chargeresolve_domain",
     "chargeresolve_evals",
@@ -66,6 +71,7 @@ known-first-party = [
     "chargeresolve_pii",
     "chargeresolve_processor",
     "chargeresolve_store",
+    "chargeresolve_support",
     "chargeresolve_telemetry",
 ]
 
@@ -76,6 +82,7 @@ plugins = ["pydantic.mypy"]
 packages = [
     "chargeresolve_adapters",
     "chargeresolve_agents",
+    "chargeresolve_carrier",
     "chargeresolve_db",
     "chargeresolve_domain",
     "chargeresolve_evals",
@@ -83,6 +90,7 @@ packages = [
     "chargeresolve_pii",
     "chargeresolve_processor",
     "chargeresolve_store",
+    "chargeresolve_support",
     "chargeresolve_telemetry",
 ]
 

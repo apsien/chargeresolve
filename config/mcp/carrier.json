@@ -1,0 +1,200 @@
+{
+  "note": "The reviewed copy of the server's MCP tools (make mcp-pin). Review changes.",
+  "server": "carrier",
+  "tools": [
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A delivered shipment's proof of delivery: when and where it was delivered, who signed for it if anyone, and links to the signature image, the doorstep photo, and the carrier's proof-of-delivery document. Not every delivery has one.",
+      "inputSchema": {
+        "properties": {
+          "tracking_number": {
+            "description": "The shipment's tracking number, as the order shows it.",
+            "title": "Tracking Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tracking_number"
+        ],
+        "title": "get_proof_of_deliveryArguments",
+        "type": "object"
+      },
+      "name": "get_proof_of_delivery",
+      "outputSchema": {
+        "properties": {
+          "delivered_at": {
+            "title": "Delivered At",
+            "type": "string"
+          },
+          "document_url": {
+            "title": "Document Url",
+            "type": "string"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "photo_url": {
+            "title": "Photo Url",
+            "type": "string"
+          },
+          "pod_id": {
+            "title": "Pod Id",
+            "type": "string"
+          },
+          "signature_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature Url"
+          },
+          "signed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed By"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pod_id",
+          "tracking_number",
+          "delivered_at",
+          "location",
+          "signed_by",
+          "signature_url",
+          "photo_url",
+          "document_url"
+        ],
+        "title": "ProofOfDelivery",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A shipment's tracking: the service, the city it was addressed to, its status, and every tracking event with its time, status, and place.",
+      "inputSchema": {
+        "properties": {
+          "tracking_number": {
+            "description": "The shipment's tracking number, as the order shows it.",
+            "title": "Tracking Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tracking_number"
+        ],
+        "title": "get_trackingArguments",
+        "type": "object"
+      },
+      "name": "get_tracking",
+      "outputSchema": {
+        "$defs": {
+          "TrackingEvent": {
+            "properties": {
+              "date": {
+                "title": "Date",
+                "type": "string"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "event_id": {
+                "title": "Event Id",
+                "type": "string"
+              },
+              "location": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Location"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event_id",
+              "date",
+              "status",
+              "location",
+              "description"
+            ],
+            "title": "TrackingEvent",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "checked_on": {
+            "title": "Checked On",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/$defs/TrackingEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "ship_to": {
+            "title": "Ship To",
+            "type": "string"
+          },
+          "shipment_id": {
+            "title": "Shipment Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tracking_number": {
+            "title": "Tracking Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tracking_number",
+          "shipment_id",
+          "service",
+          "ship_to",
+          "status",
+          "checked_on",
+          "events"
+        ],
+        "title": "TrackingView",
+        "type": "object"
+      }
+    }
+  ]
+}
