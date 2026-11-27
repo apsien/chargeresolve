@@ -1,0 +1,27 @@
+# The merchant's dispute policy (libs/policy). Rules deny an action, or require an analyst's
+# approval, when all their conditions hold; any deny wins, then any require_approval, then
+# the action's default. Facts: amount (US dollars), reason_code, processor, days_to_deadline.
+#   fight   denied: the dispute is accepted by policy, before any agent runs (no model calls)
+#   submit  allowed: a draft the reviewer passed, with no fixes left, in a complete round,
+#           before the deadline, is submitted without a person; anything else goes to an
+#           analyst, whatever this says
+version: 1
+defaults:
+  fight: allow
+  submit: allow
+rules:
+  - id: below_minimum
+    action: fight
+    when: {amount: {lt: 50}}
+    outcome: deny
+    reason: Below the $50 minimum worth fighting, given the dispute fee and analysts' time.
+  - id: large_amount
+    action: submit
+    when: {amount: {gt: 300}}
+    outcome: require_approval
+    reason: Over $300, an analyst approves the response.
+  - id: fraudulent
+    action: submit
+    when: {reason_code: {eq: fraudulent}}
+    outcome: require_approval
+    reason: Fraud disputes are always approved by an analyst.

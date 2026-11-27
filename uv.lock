@@ -32,6 +32,7 @@ members = [
     "chargeresolve-evals",
     "chargeresolve-gateway",
     "chargeresolve-pii",
+    "chargeresolve-policy",
     "chargeresolve-processor",
     "chargeresolve-store",
     "chargeresolve-stripe",
@@ -326,6 +327,7 @@ dependencies = [
     { name = "chargeresolve-evals" },
     { name = "chargeresolve-gateway" },
     { name = "chargeresolve-pii" },
+    { name = "chargeresolve-policy" },
     { name = "chargeresolve-processor" },
     { name = "chargeresolve-store" },
     { name = "chargeresolve-stripe" },
@@ -353,6 +355,7 @@ requires-dist = [
     { name = "chargeresolve-evals", editable = "evals" },
     { name = "chargeresolve-gateway", editable = "apps/gateway" },
     { name = "chargeresolve-pii", editable = "libs/pii" },
+    { name = "chargeresolve-policy", editable = "libs/policy" },
     { name = "chargeresolve-processor", editable = "apps/processor" },
     { name = "chargeresolve-store", editable = "apps/store" },
     { name = "chargeresolve-stripe", editable = "apps/stripe_bridge" },
@@ -400,6 +403,7 @@ dependencies = [
     { name = "chargeresolve-db" },
     { name = "chargeresolve-domain" },
     { name = "chargeresolve-pii" },
+    { name = "chargeresolve-policy" },
     { name = "chargeresolve-telemetry" },
     { name = "httpx2" },
     { name = "langchain" },
@@ -419,6 +423,7 @@ requires-dist = [
     { name = "chargeresolve-db", editable = "libs/db" },
     { name = "chargeresolve-domain", editable = "libs/domain" },
     { name = "chargeresolve-pii", editable = "libs/pii" },
+    { name = "chargeresolve-policy", editable = "libs/policy" },
     { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
     { name = "httpx2" },
     { name = "langchain", specifier = "==1.4.10" },
@@ -559,6 +564,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "cryptography" }]
+
+[[package]]
+name = "chargeresolve-policy"
+version = "0.1.0"
+source = { editable = "libs/policy" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
 
 [[package]]
 name = "chargeresolve-processor"

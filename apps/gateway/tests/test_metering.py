@@ -38,7 +38,9 @@ def database_url(make_database: Callable[[str], str]) -> str:
 def _record(tenant_id: str = "t1") -> CallRecord:
     return CallRecord(
         call_id=uuid.uuid4(),
-        context=CallContext(tenant_id=tenant_id, conversation_id=uuid.uuid4(), trace_id="tr1"),
+        context=CallContext(
+            tenant_id=tenant_id, conversation_id=uuid.uuid4(), trace_id="tr1", dispute_id="dp_1"
+        ),
         route="triage",
         platform="anthropic",
         model="claude-sonnet-5-5",
@@ -79,7 +81,7 @@ async def test_record_is_written(database_url: str) -> None:
         40,
         5,
     )
-    assert row.cost_usd == Decimal("0.001234")
+    assert row.cost_usd == Decimal("0.001234") and row.dispute_id == "dp_1"
     assert row.fallback_path == record.fallback_path
 
 

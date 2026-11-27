@@ -46,7 +46,7 @@ from chargeresolve_agents import intake
 from chargeresolve_agents.rounds import RoundRefused, RunView, deadline
 from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
-from chargeresolve_domain.errors import UpstreamError
+from chargeresolve_domain.errors import ModelRefused, UpstreamError
 
 COLLECTOR = ("localhost", 4328)
 Json = dict[str, Any]
@@ -81,6 +81,9 @@ async def disputes(w: Wired, merchant: str) -> None:
             settled += await w.rounds.settle(d)
         run = await w.rounds.latest(d["dispute_id"])
         latest = f"{run.thread_id} {run.status}" if run else "-"
+        made = await w.rounds.decisions(run.thread_id) if run else []
+        if made:
+            latest += f", by {made[-1].decided_by}"
         left = _time_left(d) if d["status"] == "needs_response" else ""
         print(
             f"{d['dispute_id']:<{width}} {d['reason_code']:<22} {d['amount']:>10} "
@@ -92,7 +95,16 @@ async def disputes(w: Wired, merchant: str) -> None:
 
 async def run(w: Wired, dispute_id: str) -> None:
     view = await w.rounds.start_round(dispute_id)
+    said = view.policy
+    if said is not None and said["action"] == "fight":  # accepted by policy: no agents ran
+        dispute = view.state["dispute"]
+        print(f"{view.dispute_id}: {dispute['reason_code']}, {dispute['amount']}")
+        print(f"Policy ({said['rule']}): not fought. {said['reason']}")
+        _show_result(view)
+        return
     _show_draft(view)
+    if view.status == "submitted":  # by policy
+        _show_result(view)
 
 
 async def decide(
@@ -121,14 +133,20 @@ async def decide(
     )
     for warning in view.warnings:
         print(f"warning: {warning}")
+    if view.status == "awaiting_approval":
+        _show_draft(view)
+    else:
+        _show_result(view)
+
+
+def _show_result(view: RunView) -> None:
+    """What became of a decision that ended the run."""
     if view.status == "submitted" and view.outcome is None:
         print(f"{view.thread_id}: submitted; under review at the processor")
     elif view.status == "submitted":
         print(f"{view.thread_id}: submitted; the issuer decided: {view.outcome}")
     elif view.status == "accepted":
         print(f"{view.thread_id}: accepted; the dispute is lost, closed by the merchant")
-    elif view.status == "awaiting_approval":
-        _show_draft(view)
     elif view.status == "dropped":
         print(f"{view.thread_id}: dropped; nothing was submitted")
     else:
@@ -138,6 +156,7 @@ async def decide(
 
 
 def _show_draft(view: RunView) -> None:
+    """The round to approval, with the policy's say on it, if any."""
     state = view.state
     print(f"{view.dispute_id} round {view.round}, run {view.run} (thread {view.thread_id})")
     dispute = state.get("dispute", {})
@@ -167,7 +186,12 @@ def _show_draft(view: RunView) -> None:
     print(f"\nReview ({review.get('by')}, after {state.get('drafts')} draft(s)): {verdict}")
     for fix in review.get("fixes", []):
         print(f"  - {fix}")
-    print(f"\n{_awaiting(view, 'approve, edit, accept, or drop')}")
+    said = view.policy
+    if said is not None and said["action"] == "submit":
+        verdict = "submitted without a person" if said["outcome"] == "allow" else "a person decides"
+        print(f"\nPolicy ({said['rule']}): {verdict}. {said['reason']}")
+    if view.status != "submitted":  # submitted by policy: the result follows
+        print(f"\n{_awaiting(view, 'approve, edit, accept, or drop')}")
 
 
 def _show_assessment(assessment: Json) -> None:
@@ -254,6 +278,9 @@ async def _main(args: argparse.Namespace) -> None:
             sys.exit(1)
         except UpstreamError as exc:
             print(f"unavailable: {exc}")
+            sys.exit(1)
+        except ModelRefused as exc:  # over a budget or rate: the run stopped, nothing sent
+            print(f"{exc.kind.replace('_', ' ')}: {exc.message}; the run stopped")
             sys.exit(1)
 
 

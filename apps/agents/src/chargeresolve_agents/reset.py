@@ -1,7 +1,9 @@
 """Forgets the merchant's runs, their decisions, their checkpoints, and the disputes polling
 recorded (with its cursor), for a fresh seed: the seed replaces the processor's disputes, so
 what was recorded against the old ones no longer applies (`make seed` runs this after
-seeding). Kept for a merchant whose systems aren't simulated.
+seeding). The seed reuses dispute ids, so the merchant's model calls are also unlinked from
+their disputes (metering keeps the calls and their cost), starting each dispute's budget
+afresh. Kept for a merchant whose systems aren't simulated.
 
 python -m chargeresolve_agents.reset
 """
@@ -11,11 +13,11 @@ from pathlib import Path
 
 import yaml
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from sqlalchemy import delete, make_url, select
+from sqlalchemy import delete, make_url, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from chargeresolve_agents.settings import Settings
-from chargeresolve_db.models import Decision, Dispute, DisputeRun, PollCursor
+from chargeresolve_db.models import Decision, Dispute, DisputeRun, Metering, PollCursor
 
 
 async def reset(settings: Settings) -> int:
@@ -45,6 +47,12 @@ async def reset(settings: Settings) -> int:
                 await conn.execute(delete(Dispute).where(Dispute.tenant_id == settings.merchant))
                 await conn.execute(
                     delete(PollCursor).where(PollCursor.tenant_id == settings.merchant)
+                )
+                await conn.execute(
+                    update(Metering)
+                    .where(Metering.tenant_id == settings.merchant)
+                    .where(Metering.dispute_id.is_not(None))
+                    .values(dispute_id=None)
                 )
     finally:
         await engine.dispose()

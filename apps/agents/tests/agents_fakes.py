@@ -128,6 +128,8 @@ class Processor:
 
     status: str = "needs_response"
     closed_by: str | None = None
+    amount: str = "84.00 USD"
+    reason_code: str = "product_not_received"
     due: datetime = field(default_factory=lambda: datetime.now(UTC) + timedelta(days=10))
     submissions: dict[str, Json] = field(default_factory=dict)
     lose_answer: bool = False
@@ -156,9 +158,9 @@ class Processor:
         return {
             "dispute_id": DISPUTE_ID,
             "status": self.status,
-            "reason_code": "product_not_received",
+            "reason_code": self.reason_code,
             "reason": "The customer says they didn't receive the order.",
-            "amount": "$84.00",
+            "amount": self.amount,
             "charge_id": CHARGE_ID,
             "order_id": ORDER_ID,
             "opened_on": "2026-11-10",

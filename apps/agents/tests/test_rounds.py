@@ -19,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from chargeresolve_agents.rounds import RoundRefused, Rounds
 from chargeresolve_db.models import Decision, DisputeRun
+from chargeresolve_policy.rules import Policy, load_policy
 
 pytestmark = pytest.mark.anyio
 ALEMBIC_INI = Path(__file__).parents[3] / "libs" / "db" / "alembic.ini"
 MERCHANT = "larkfield-outdoor"
 RUN_1, RUN_2 = f"{MERCHANT}:{DISPUTE_ID}:run-1", f"{MERCHANT}:{DISPUTE_ID}:run-2"
 KEY = f"{DISPUTE_ID}:round-1"
+POLICY = load_policy(Path(__file__).parents[3] / "config" / "merchants" / MERCHANT / "policy.yaml")
 
 
 @pytest.fixture
@@ -67,13 +69,17 @@ class World:
 
 
 def _world(
-    engine: AsyncEngine, script: Script | None = None, text_limit: int | None = None
+    engine: AsyncEngine,
+    script: Script | None = None,
+    text_limit: int | None = None,
+    policy: Policy | None = None,
+    processor: Processor | None = None,
 ) -> World:
     script = script or Script()
-    processor = Processor()
+    processor = processor or Processor()
     store_ = store()
     systems = replace(script.systems(store_, processor.server), text_limit=text_limit)
-    rounds = Rounds(engine, systems, InMemorySaver(), MERCHANT, version="abc1234")
+    rounds = Rounds(engine, systems, InMemorySaver(), MERCHANT, version="abc1234", policy=policy)
     return World(rounds, script, processor, store_)
 
 
@@ -633,3 +639,124 @@ async def test_more_text_than_the_processor_takes_goes_back_to_the_writer_then_i
     assert w.processor.submissions[KEY] == {
         "shipping_tracking_number": short["shipping_tracking_number"]
     }
+
+
+# The merchant's policy: under $50 not fought; over $300 or fraudulent, a person decides;
+# otherwise a draft the reviewer passed is submitted without one.
+
+
+async def test_a_dispute_below_the_minimum_is_accepted_by_policy_with_no_agents(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine, policy=POLICY, processor=Processor(amount="29.50 USD"))
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert (view.thread_id, view.status, view.outcome) == (RUN_1, "accepted", "lost")
+    assert view.policy is not None and view.policy["rule"] == "policy:below_minimum"
+    assert w.script.calls == {}  # no model was called
+    assert w.processor.server.called("accept_dispute") == [{"dispute_id": DISPUTE_ID}]
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.decided_by, row.answer) == (
+        "accept",
+        "policy:below_minimum",
+        "answered",
+    )
+    assert row.idempotency_key == KEY and row.recommendation is None
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.status, run.outcome) == ("accepted", "lost")
+    with pytest.raises(RoundRefused) as again:
+        await w.rounds.start_round(DISPUTE_ID)
+    assert again.value.code == "not_open"
+
+
+async def test_a_policy_accept_whose_answer_is_lost_is_settled_like_any_other(
+    engine: AsyncEngine,
+) -> None:
+    processor = Processor(amount="29.50 USD", lose_answer=True)
+    w = _world(engine, policy=POLICY, processor=processor)
+    with pytest.raises(TimeoutError):
+        await w.rounds.start_round(DISPUTE_ID)
+    await _age_runs(engine, minutes=20)
+
+    changes = await w.rounds.settle(
+        await w.processor.server.call("get_dispute", {"dispute_id": DISPUTE_ID})
+    )
+
+    assert changes == [f"{RUN_1}: accepted: the processor has it accepted"]
+
+
+async def test_a_passed_draft_is_submitted_by_policy_with_the_draft_and_review_kept(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine, policy=POLICY)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert (view.status, view.outcome) == ("submitted", "won")
+    assert view.policy is not None
+    assert (view.policy["outcome"], view.policy["rule"]) == ("allow", "policy:default")
+    assert list(w.processor.submissions) == [KEY]
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.decided_by, row.recommendation) == (
+        "approve",
+        "policy:default",
+        "fight",
+    )
+    assert row.fields == view.state["draft"] and row.draft_fields == view.state["draft"]
+    assert row.review == {"ok": True, "fixes": [], "by": "model"}
+
+
+@pytest.mark.parametrize(
+    ("amount", "reason", "rule"),
+    [
+        ("300.01 USD", "product_not_received", "large_amount"),
+        ("84.00 USD", "fraudulent", "fraudulent"),
+    ],
+)
+async def test_the_policy_can_require_a_person(
+    engine: AsyncEngine, amount: str, reason: str, rule: str
+) -> None:
+    processor = Processor(amount=amount, reason_code=reason)
+    w = _world(engine, policy=POLICY, processor=processor)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert view.status == "awaiting_approval" and view.state["draft"]
+    assert view.policy is not None
+    assert (view.policy["outcome"], view.policy["rule"]) == ("require_approval", f"policy:{rule}")
+    assert w.processor.submissions == {}
+    assert await w.rounds.decisions(RUN_1) == []
+
+
+async def test_a_draft_with_fixes_left_goes_to_a_person_whatever_the_policy(
+    engine: AsyncEngine,
+) -> None:
+    fixes = {"ok": False, "fixes": ["shipping_date: add it"]}
+    w = _world(engine, Script(reviews=[fixes] * 3), policy=POLICY)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert (view.status, view.policy) == ("awaiting_approval", None)
+    assert w.processor.submissions == {}
+
+
+async def test_an_accept_recommendation_goes_to_a_person_whatever_the_policy(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine, Script(agents=NO_MESSAGES, parallel=3), policy=POLICY)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert view.state["assessment"]["recommendation"] == "accept"
+    assert (view.status, view.policy) == ("awaiting_approval", None)
+    assert w.processor.server.called("accept_dispute") == []
+
+
+async def _age_runs(engine: AsyncEngine, minutes: int) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(DisputeRun).values(
+                status_changed_at=datetime.now(UTC) - timedelta(minutes=minutes)
+            )
+        )

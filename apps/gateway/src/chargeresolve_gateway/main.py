@@ -101,12 +101,14 @@ class CallRequest(BaseModel):
     tenant_id: str
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
+    dispute_id: str | None = None  # the dispute the call serves, for the budget per dispute
 
     def context(self, request: Request) -> CallContext:
         return CallContext(
             tenant_id=self.tenant_id,
             conversation_id=self.conversation_id,
             trace_id=self.trace_id,
+            dispute_id=self.dispute_id,
             parent=_caller(request),
         )
 
