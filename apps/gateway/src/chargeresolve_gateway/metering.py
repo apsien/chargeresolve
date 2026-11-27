@@ -30,6 +30,7 @@ def to_row(record: CallRecord) -> Metering:
         id=record.call_id,
         tenant_id=record.context.tenant_id,
         conversation_id=record.context.conversation_id,
+        dispute_id=record.context.dispute_id,
         route=record.route,
         platform=record.platform,
         model=record.model,

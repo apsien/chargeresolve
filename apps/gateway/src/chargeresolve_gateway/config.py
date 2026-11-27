@@ -119,6 +119,7 @@ class Budget(_Config):
 class Budgets(_Config):
     daily: Budget = Budget()  # the UTC day
     monthly: Budget = Budget()  # the UTC calendar month
+    per_dispute: Budget = Budget()  # all the calls that name one dispute, ever
 
 
 class TenantSettings(_Config):

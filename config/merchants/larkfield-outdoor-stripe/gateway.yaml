@@ -3,4 +3,5 @@
 budgets:
   daily: {soft_usd: 1, hard_usd: 2}
   monthly: {hard_usd: 10}
+  per_dispute: {hard_usd: 1}  # every call naming one dispute, all its rounds
 calls_per_minute: 600

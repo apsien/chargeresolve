@@ -102,8 +102,14 @@ async def test_a_tenants_route_replaces_the_default_for_it_only() -> None:
 
 
 class Spent:
-    def __init__(self, daily: dict[str, str]):
+    def __init__(self, daily: dict[str, str], disputes: dict[str, str] | None = None):
         self.daily = {tenant: Decimal(amount) for tenant, amount in daily.items()}
+        self.disputes = {d: Decimal(amount) for d, amount in (disputes or {}).items()}
+        self.asked: list[tuple[str, str]] = []
+
+    async def on_dispute(self, tenant_id: str, dispute_id: str) -> Decimal:
+        self.asked.append((tenant_id, dispute_id))
+        return self.disputes.get(dispute_id, Decimal(0))
 
     async def since(
         self, tenant_id: str, day: datetime, month: datetime
@@ -131,6 +137,30 @@ async def test_a_hard_budget_refuses_that_tenants_calls_only(
     assert [r.getMessage() for r in caplog.records] == [
         "larkfield-home has spent $6.00 of its daily soft budget of $5"
     ]
+
+
+async def test_a_disputes_budget_refuses_only_that_disputes_calls() -> None:
+    per_dispute = TenantSettings(
+        budgets=Budgets(per_dispute=Budget(soft_usd=Decimal("0.5"), hard_usd=Decimal(1)))
+    )
+    spent = Spent({OUTDOOR: "0"}, disputes={"dp_0003": "1.02", "dp_0004": "0.30"})
+    guard = BudgetGuard(spent, now=lambda: NOW)
+    harness = make_harness(
+        {"model-a": [message(), message()]}, {OUTDOOR: per_dispute}, budgets=guard
+    )
+
+    with pytest.raises(GatewayError) as refused:
+        await harness.executor.generate(
+            "test", REQUEST, CallContext(tenant_id=OUTDOOR, dispute_id="dp_0003")
+        )
+    await harness.executor.generate(
+        "test", REQUEST, CallContext(tenant_id=OUTDOOR, dispute_id="dp_0004")
+    )
+    await harness.executor.generate("test", REQUEST, CallContext(tenant_id=OUTDOOR))
+
+    assert refused.value.kind == "budget_exceeded"
+    assert "budget of $1 for dispute dp_0003 is used up ($1.02 spent)" in str(refused.value)
+    assert spent.asked == [(OUTDOOR, "dp_0003"), (OUTDOOR, "dp_0004")]  # none without a dispute
 
 
 async def test_the_share_of_each_hard_budget_used_is_reported(
@@ -304,4 +334,5 @@ def test_the_merchants_settings_load() -> None:
     # the system tenant, and the two merchants: the simulated processor's and Stripe's
     assert sorted(tenants) == ["chargeresolve", OUTDOOR, f"{OUTDOOR}-stripe"]
     assert tenants[OUTDOOR].budgets.daily.hard_usd == Decimal(5)
+    assert tenants[OUTDOOR].budgets.per_dispute.hard_usd == Decimal(1)
     assert tenants[f"{OUTDOOR}-stripe"].budgets.daily.hard_usd == Decimal(2)

@@ -12,6 +12,7 @@ dependencies = [
     "chargeresolve-evals",
     "chargeresolve-gateway",
     "chargeresolve-pii",
+    "chargeresolve-policy",
     "chargeresolve-processor",
     "chargeresolve-store",
     "chargeresolve-stripe",
@@ -38,6 +39,7 @@ chargeresolve-domain = { workspace = true }
 chargeresolve-evals = { workspace = true }
 chargeresolve-gateway = { workspace = true }
 chargeresolve-pii = { workspace = true }
+chargeresolve-policy = { workspace = true }
 chargeresolve-processor = { workspace = true }
 chargeresolve-store = { workspace = true }
 chargeresolve-stripe = { workspace = true }
@@ -72,6 +74,7 @@ known-first-party = [
     "chargeresolve_evals",
     "chargeresolve_gateway",
     "chargeresolve_pii",
+    "chargeresolve_policy",
     "chargeresolve_processor",
     "chargeresolve_store",
     "chargeresolve_stripe",
@@ -92,6 +95,7 @@ packages = [
     "chargeresolve_evals",
     "chargeresolve_gateway",
     "chargeresolve_pii",
+    "chargeresolve_policy",
     "chargeresolve_processor",
     "chargeresolve_store",
     "chargeresolve_stripe",

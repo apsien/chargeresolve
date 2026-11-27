@@ -12,16 +12,25 @@ minutes, failed with an empty answer for 15 minutes, or awaiting approval past t
 is settled: start_round settles the dispute's runs first, and the CLI's dispute list settles
 the runs it shows.
 
+The merchant's policy (libs/policy) acts without a person in two cases only: start_round
+accepts a dispute whose `fight` it denies (below the minimum amount) before any agent runs;
+and a round that reaches approval with a recommendation to fight, a draft the reviewer
+passed, and the deadline ahead is approved by the policy when it allows `submit`. Such
+decisions are recorded as decided by `policy:<rule>`.
+
 One trace per round: start_round opens the round's span, and the graph state keeps its
 trace context, so resume_round's span continues the same trace in another process.
 """
 
+import dataclasses
 import os
+import re
 import subprocess
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -32,8 +41,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import ToolRefused
 from chargeresolve_agents import graph
+from chargeresolve_agents.chat_model import DISPUTE
 from chargeresolve_db.models import Decision, DisputeRun
 from chargeresolve_pii.personal import mask
+from chargeresolve_policy.facts import Dispute as PolicyDispute
+from chargeresolve_policy.facts import facts as policy_facts
+from chargeresolve_policy.rules import Policy, PolicyDecision, evaluate
 
 Json = dict[str, Any]
 ROUND = 1  # second rounds arrive with step 4
@@ -60,6 +73,8 @@ class RunView:
     state: Json  # the graph's state: dispute, evidence, draft, review, submission
     outcome: str | None = None
     warnings: tuple[str, ...] = ()  # the checks' warnings on an analyst's edit
+    # The policy's say, when it was asked: {action, outcome, rule, reason}.
+    policy: Json | None = None
 
 
 def run_version() -> str:
@@ -89,8 +104,13 @@ class Rounds:
         checkpointer: BaseCheckpointSaver[Any] | None,
         tenant_id: str,
         version: str | None = None,
+        policy: Policy | None = None,
+        server: str = "processor",
     ):
+        """`policy` is the merchant's (none: every decision is a person's); `server` names
+        its processor, a fact the policy may use."""
         self._engine, self._processor, self._tenant_id = engine, systems.processor, tenant_id
+        self._policy, self._server = policy, server
         self._text_limit = systems.text_limit
         self._graph = graph.build(systems, checkpointer, self._before_submit)
         self._version = version or run_version()
@@ -128,18 +148,24 @@ class Rounds:
                     raise RoundRefused("already_submitted", f"{run.thread_id} was submitted")
             number = max((run.run for run in runs), default=0) + 1
             thread_id = f"{self._tenant_id}:{dispute_id}:run-{number}"
-            await conn.execute(
-                insert(DisputeRun).values(
-                    thread_id=thread_id,
-                    tenant_id=self._tenant_id,
-                    dispute_id=dispute_id,
-                    round=ROUND,
-                    run=number,
-                    status="running",
-                    status_changed_at=now,
-                    version=self._version,
+            fight = self._ask("fight", dispute, now)
+            if fight is not None and fight.outcome == "deny":
+                await self._record_policy_accept(conn, dispute_id, thread_id, number, fight, now)
+            else:
+                await conn.execute(
+                    insert(DisputeRun).values(
+                        thread_id=thread_id,
+                        tenant_id=self._tenant_id,
+                        dispute_id=dispute_id,
+                        round=ROUND,
+                        run=number,
+                        status="running",
+                        status_changed_at=now,
+                        version=self._version,
+                    )
                 )
-            )
+        if fight is not None and fight.outcome == "deny":  # recorded: now the processor
+            return await self._accept_by_policy(dispute, thread_id, number, fight)
         config = _config(thread_id)
         attributes = {
             "langfuse.observation.type": "chain",
@@ -160,7 +186,16 @@ class Rounds:
         snapshot = await self._graph.aget_state(config)
         status = "awaiting_approval" if snapshot.interrupts else "failed"
         await self._set(thread_id, status)
-        return RunView(dispute_id, thread_id, ROUND, number, status, dict(snapshot.values))
+        values = dict(snapshot.values)
+        submit = self._ask("submit", dispute, datetime.now(UTC)) if _submittable(values) else None
+        if status == "awaiting_approval" and submit is not None:
+            if submit.outcome == "allow":
+                view = await self.resume_round(thread_id, "approve", by=submit.rule)
+                return dataclasses.replace(view, policy=_said("submit", submit))
+            return RunView(
+                dispute_id, thread_id, ROUND, number, status, values, policy=_said("submit", submit)
+            )
+        return RunView(dispute_id, thread_id, ROUND, number, status, values)
 
     async def awaiting(self, dispute_id: str) -> str | None:
         """The thread of the dispute's run awaiting approval, if there is one."""
@@ -332,6 +367,84 @@ class Rounds:
             await self._lock(conn, dispute["dispute_id"])
             return await self._settle(conn, dispute)
 
+    # The policy.
+
+    def _ask(self, action: str, dispute: Json, now: datetime) -> PolicyDecision | None:
+        if self._policy is None:
+            return None
+        amount = Decimal(re.sub(r"[^\d.]", "", str(dispute["amount"]).split()[0]))  # 84.00 USD
+        facts = policy_facts(
+            PolicyDispute(amount, dispute["reason_code"], self._server, deadline(dispute)), now
+        )
+        return evaluate(self._policy, action, facts)
+
+    async def _record_policy_accept(
+        self,
+        conn: AsyncConnection,
+        dispute_id: str,
+        thread_id: str,
+        number: int,
+        decided: PolicyDecision,
+        now: datetime,
+    ) -> None:
+        """A run with no graph and no checkpoints, holding the policy's accept, recorded
+        before the processor is called, so a run that stops part way is settled like any
+        other."""
+        await conn.execute(
+            insert(DisputeRun).values(
+                thread_id=thread_id,
+                tenant_id=self._tenant_id,
+                dispute_id=dispute_id,
+                round=ROUND,
+                run=number,
+                status="running",
+                status_changed_at=now,
+                version=self._version,
+            )
+        )
+        await conn.execute(
+            insert(Decision).values(
+                id=uuid.uuid4(),
+                thread_id=thread_id,
+                decision="accept",
+                decided_by=decided.rule,
+                decided_at=now,
+                waited_s=0,
+                reason=decided.reason,
+                idempotency_key=graph.idempotency_key(dispute_id, ROUND),
+                answer=None,
+            )
+        )
+
+    async def _accept_by_policy(
+        self, dispute: Json, thread_id: str, number: int, decided: PolicyDecision
+    ) -> RunView:
+        """Accepts the dispute at the processor, once, before any agent runs."""
+        dispute_id = dispute["dispute_id"]
+        said = _said("fight", decided)
+        attributes = {
+            "langfuse.observation.type": "chain",
+            "langfuse.session.id": self._session(dispute_id),
+            "langfuse.trace.metadata.tenant": self._tenant_id,
+            "dispute_id": dispute_id,
+            "decided_by": decided.rule,
+        }
+        with telemetry.TRACER.start_as_current_span("accept_by_policy", attributes=attributes):
+            try:
+                answer = await self._processor.call("accept_dispute", {"dispute_id": dispute_id})
+            except ToolRefused as exc:  # nothing was accepted: the run failed, answered
+                refused = {"refused": exc.code, "message": exc.message}
+                async with self._engine.begin() as conn:
+                    await self._answer(conn, thread_id, "answered", refused)
+                    await self._set(thread_id, "failed", decided=True, conn=conn)
+                state = {"dispute": dispute, "submission": refused}
+                return RunView(dispute_id, thread_id, ROUND, number, "failed", state, policy=said)
+        async with self._engine.begin() as conn:
+            await self._answer(conn, thread_id, "answered", answer)
+            await self._set(thread_id, "accepted", outcome="lost", decided=True, conn=conn)
+        state = {"dispute": dispute, "submission": answer}
+        return RunView(dispute_id, thread_id, ROUND, number, "accepted", state, "lost", policy=said)
+
     # Settling.
 
     async def _settle(self, conn: AsyncConnection, dispute: Json) -> list[str]:
@@ -499,14 +612,19 @@ class Rounds:
 
     async def _drive(self, start: Any, thread_id: str) -> None:
         """Runs the graph, touching the run after each step so a live run isn't taken for
-        a crashed one."""
-        async for _ in self._graph.astream(start, _config(thread_id), stream_mode="updates"):
-            async with self._engine.begin() as conn:
-                await conn.execute(
-                    update(DisputeRun)
-                    .where(DisputeRun.thread_id == thread_id)
-                    .values(status_changed_at=datetime.now(UTC))
-                )
+        a crashed one. Its model calls name the dispute, for the budget per dispute."""
+        dispute_id = thread_id.split(":")[1]  # <merchant>:<dispute_id>:run-<n>
+        token = DISPUTE.set(dispute_id)
+        try:
+            async for _ in self._graph.astream(start, _config(thread_id), stream_mode="updates"):
+                async with self._engine.begin() as conn:
+                    await conn.execute(
+                        update(DisputeRun)
+                        .where(DisputeRun.thread_id == thread_id)
+                        .values(status_changed_at=datetime.now(UTC))
+                    )
+        finally:
+            DISPUTE.reset(token)
 
     async def _set(
         self,
@@ -545,6 +663,27 @@ def _assessed(assessment: Json) -> Json | None:
     keep = ("reason", "sources", "by", "flagged")
     masked: Json = _masked({k: assessment[k] for k in keep if k in assessment})
     return masked
+
+
+def _submittable(state: Json) -> bool:
+    """A round the policy may submit without a person: a recommendation to fight, and a draft
+    the reviewer passed with no fixes left (the deadline is checked on approval)."""
+    review: Json = state.get("review") or {}
+    return (
+        (state.get("assessment") or {}).get("recommendation") == "fight"
+        and bool(state.get("draft"))
+        and bool(review.get("ok"))
+        and not review.get("fixes")
+    )
+
+
+def _said(action: str, decided: PolicyDecision) -> Json:
+    return {
+        "action": action,
+        "outcome": decided.outcome,
+        "rule": decided.rule,
+        "reason": decided.reason,
+    }
 
 
 def _outcome(dispute: Json) -> str | None:

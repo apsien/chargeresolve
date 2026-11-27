@@ -62,6 +62,7 @@ class CallContext:
     tenant_id: str
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
+    dispute_id: str | None = None  # the dispute the call serves, for its budget
     # The caller's trace context, when it sent one: llm.call is its child, not the HTTP
     # server span's, so in Langfuse each generation sits under the agent that made it.
     parent: Context | None = field(default=None, compare=False)
@@ -380,7 +381,7 @@ class Executor:
         tenant = self._tenants[tenant_id]
         if self._budgets is not None:
             try:
-                await self._budgets.check(tenant_id, tenant)
+                await self._budgets.check(tenant_id, tenant, context.dispute_id)
             except LimitReached as exc:
                 raise GatewayError(str(exc), "budget_exceeded") from exc
         if self._rate_limiter is not None and not await self._rate_limiter.allow(

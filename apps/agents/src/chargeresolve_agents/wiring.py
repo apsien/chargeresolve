@@ -22,6 +22,7 @@ from chargeresolve_agents import graph, retrieval, rules
 from chargeresolve_agents.chat_model import GatewayChatModel
 from chargeresolve_agents.rounds import Rounds
 from chargeresolve_agents.settings import Settings
+from chargeresolve_policy.rules import Policy, load_policy
 
 # A model call waits for the gateway's retries and fallbacks; a tool call doesn't take long.
 MODEL_TIMEOUT_S = 600.0
@@ -107,8 +108,16 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             )
         )
         await checkpointer.setup()  # its own tables, created once
-        rounds = Rounds(engine, systems, checkpointer, settings.merchant)
+        policy = merchant_policy(settings.merchant)
+        rounds = Rounds(engine, systems, checkpointer, settings.merchant, None, policy, server)
         yield Wired(rounds=rounds, systems=systems, engine=engine, processor=server)
+
+
+def merchant_policy(merchant: str, merchants_dir: Path = MERCHANTS_DIR) -> Policy | None:
+    """The merchant's policy (policy.yaml), checked when loaded; none when it has no file,
+    and then every decision is a person's."""
+    path = merchants_dir / merchant / "policy.yaml"
+    return load_policy(path) if path.exists() else None
 
 
 def processor_server(merchant: str, merchants_dir: Path = MERCHANTS_DIR) -> str:

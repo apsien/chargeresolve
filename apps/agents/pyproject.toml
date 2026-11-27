@@ -8,6 +8,7 @@ dependencies = [
     "chargeresolve-db",
     "chargeresolve-domain",
     "chargeresolve-pii",
+    "chargeresolve-policy",
     "chargeresolve-telemetry",
     "httpx2",
     "langchain==1.4.10",
@@ -29,6 +30,7 @@ chargeresolve-adapters = { workspace = true }
 chargeresolve-db = { workspace = true }
 chargeresolve-domain = { workspace = true }
 chargeresolve-pii = { workspace = true }
+chargeresolve-policy = { workspace = true }
 chargeresolve-telemetry = { workspace = true }
 
 [build-system]

@@ -60,14 +60,20 @@ class Metering(Base):
     Records the model that finally answered (or the last one tried), every attempt along
     the way, and the tokens and cost billed. conversation_id has no foreign key: the
     gateway also serves calls outside any one piece of work (evals, smoke tests).
+    dispute_id names the dispute the call served, for the budget per dispute; none for
+    calls that serve no dispute (retrieval, evals).
     """
 
     __tablename__ = "metering"
-    __table_args__ = (Index("ix_metering_tenant_id_created_at", "tenant_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_metering_tenant_id_created_at", "tenant_id", "created_at"),
+        Index("ix_metering_tenant_id_dispute_id", "tenant_id", "dispute_id"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"))
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+    dispute_id: Mapped[str | None]
     route: Mapped[str]
     platform: Mapped[str]
     model: Mapped[str]
