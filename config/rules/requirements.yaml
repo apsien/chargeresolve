@@ -1,0 +1,18 @@
+# What a dispute's records must show for the store to have evidence to fight with, per reason
+# code (chargeresolve_agents.rules). A requirement met, or any customer message on the order,
+# is usable evidence: the assessor then weighs it. With none, the rules alone recommend
+# accepting. Each name is a check in code:
+# - delivered_in_city: a carrier's delivered event in the order's shipping city
+# - proof_of_delivery_in_city: a proof of delivery in the order's shipping city
+# - refund_before_dispute: a refund dated before the dispute was opened
+# - return_not_received: a return started but never received
+# - delivered_no_return: a delivered event, and no return on the order
+# - same_card_history: two or more earlier undisputed charges on the same card, for other
+#   orders, from the same IP address
+# - other_order_same_amount: another charge on the same card for the same amount, for a
+#   different order
+product_not_received: [delivered_in_city, proof_of_delivery_in_city, refund_before_dispute]
+credit_not_processed: [refund_before_dispute, return_not_received]
+product_unacceptable: [delivered_no_return]
+fraudulent: [same_card_history]
+duplicate: [other_order_same_amount]

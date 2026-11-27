@@ -7,16 +7,25 @@ person's approval in between.
    tool-calling agent with its own tools and a limit of 8 steps, reporting evidence items.
    An item counts only if its source id came back from a tool the agent called (checked in
    code).
-3. writer: fills the processor's evidence fields from the evidence, citing source ids.
-4. reviewer: a citation to an unknown source, or a field without one, fails in code;
-   otherwise the model checks each claim against what it cites. The writer is sent back at
-   most twice; after that the draft goes to approval with the reviewer's fixes.
-5. approval: an interrupt with the draft. The answer is approve, edit (changed fields),
-   or drop.
-6. submit (code): first refuses if another run of this round submitted or may have
+   Every record the tools returned is kept too (`records`), cited or not.
+3. assess: fight or accept. If an agent of the reason code's minimum set failed, the round
+   is incomplete: no recommendation and no draft. Otherwise rules in code (rules.py) read
+   the records; with no usable evidence they alone recommend accepting. When there is
+   evidence, the assessor (a model) weighs it against what tells against the store.
+4. network_rules (code, on fight): the networks' rules for the reason code and the
+   evidence's kinds, retrieved for the writer (retrieval.py).
+5. writer: fills the processor's evidence fields from the evidence, citing source ids.
+6. reviewer: a citation to an unknown source, or a field without one, fails in code;
+   otherwise the model checks each claim against the records it cites. The writer is sent
+   back at most twice; after that the draft goes to approval with the reviewer's fixes.
+7. approval: an interrupt with the recommendation, and the draft on fight. The answer is
+   approve or edit (changed fields) a draft, accept, fight (when there is no draft: the
+   graph goes on to write one, and comes back here), or drop.
+8. submit (code): first refuses if another run of this round submitted or may have
    (`before_submit`, from the runs' records), and skips the call if the processor already
    has this round's submission; then submit_evidence with the idempotency key
    `<dispute_id>:round-<n>`, so a round is submitted once however often this node runs.
+   accept (code) is made once the same way, through accept_dispute.
 
 Each node is a Langfuse observation (agent or chain) whose span carries ids and counts
 only, never tool results or model text; the gateway's generations nest under them.
@@ -45,7 +54,7 @@ from opentelemetry.trace import Span
 from pydantic import BaseModel
 
 from chargeresolve_adapters.mcp import ToolRefused
-from chargeresolve_agents import prompts
+from chargeresolve_agents import prompts, rules
 from chargeresolve_agents.tools import ToolCaller, call_tool, langchain_tools, sources
 from chargeresolve_telemetry import TRACER
 
@@ -72,13 +81,28 @@ MAX_STEPS = 8  # model calls per evidence agent
 MAX_DRAFTS = 3  # the first, and at most two sent back by the reviewer
 # Before submitting: (thread id, dispute id, idempotency key) -> a refusal, or None to go on.
 BeforeSubmit = Callable[[str, str, str], Awaitable[Json | None]]
+# The networks' rules: a query -> the top passages, {id, document, heading, text}.
+RulesSearch = Callable[[str], Awaitable[list[Json]]]
+# What each kind of evidence is called in the query for the networks' rules.
+KIND_WORDS = {
+    "tracking": "carrier tracking delivery",
+    "pod": "proof of delivery signature",
+    "refund": "refund credit",
+    "return": "return received",
+    "charge": "earlier charges card",
+    "message": "customer messages",
+    "product": "product description",
+    "policy": "refund policy disclosure",
+    "order": "order",
+}
 
 
 @dataclass(frozen=True)
 class Systems:
     """What the graph works with: the store's, the processor's, the carrier's, and the
-    support desk's tools, a chat model per gateway route, and the evidence agents each reason
-    code always runs."""
+    support desk's tools, a chat model per gateway route, the evidence agents each reason
+    code always runs, the requirements the rules check per reason code, and the search over
+    the networks' rules (none: the writer goes without them)."""
 
     store: ToolCaller
     processor: ToolCaller
@@ -86,6 +110,8 @@ class Systems:
     support: ToolCaller
     model: Callable[[str], BaseChatModel]
     minimum: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    requirements: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    rules_search: RulesSearch | None = None
 
 
 def load_minimum(path: Path) -> dict[str, list[str]]:
@@ -167,6 +193,12 @@ class Review(BaseModel):
     fixes: list[str]
 
 
+class Assessment(BaseModel):
+    decision: Literal["fight", "accept"]
+    reason: str
+    sources: list[str]
+
+
 class RoundState(TypedDict, total=False):
     dispute_id: str
     round: int
@@ -176,10 +208,15 @@ class RoundState(TypedDict, total=False):
     evidence: Annotated[list[Json], operator.add]  # {agent, source, finding, tool}
     dropped: Annotated[list[Json], operator.add]  # items whose source no tool returned
     failed_agents: Annotated[list[str], operator.add]
+    records: Annotated[dict[str, Json], rules.merge]  # source -> {tool, record}
+    # {recommendation: fight | accept | None, by: rules | assessor | incomplete, reason,
+    #  sources, flagged (sources no tool returned), rules (the rules' reading)}
+    assessment: Json
+    passages: list[Json]  # the networks' rules for the writer
     draft: dict[str, Json]  # field -> {text, sources}
     drafts: int
     review: Json  # {ok, fixes, by: code | model}
-    decision: Json  # {action: approve | edit | drop, fields?}
+    decision: Json  # {action: approve | edit | drop | accept | fight, fields?}
     submission: Json  # the dispute as the processor returned it, or {refused, message}
 
 
@@ -254,6 +291,7 @@ def build(
                 span.set_attribute("outcome", "step_limit")
                 return {"failed_agents": [name]}
             seen, called = _tool_results(result["messages"])
+            records = _records(result["messages"])
             findings = result.get("structured_response")
             items = findings.items if isinstance(findings, Findings) else []
             kept = [
@@ -269,12 +307,66 @@ def build(
             span.set_attribute("evidence.count", len(kept))
             span.set_attribute("evidence.sources", sorted({i["source"] for i in kept}))
             span.set_attribute("evidence.dropped", len(dropped))
-        return {"evidence": kept, "dropped": dropped}
+            span.set_attribute("records.count", len(records))
+        return {"evidence": kept, "dropped": dropped, "records": records}
+
+    async def assess(state: RoundState) -> RoundState:
+        dispute = state["dispute"]
+        code = dispute["reason_code"]
+        with observe("assess", "chain", dispute_id=state["dispute_id"]) as span:
+            failed = sorted(
+                set(state.get("failed_agents", [])) & set(systems.minimum.get(code, ()))
+            )
+            records = state.get("records", {})
+            found = rules.check(dispute, records, systems.requirements.get(code, ()))
+            assessment: Json = {"rules": found, "flagged": []}
+            if failed:
+                assessment |= {
+                    "recommendation": None,
+                    "by": "incomplete",
+                    "reason": f"required agents failed: {', '.join(failed)}",
+                    "sources": [],
+                }
+            elif not found["usable"]:
+                assessment |= {
+                    "recommendation": "accept",
+                    "by": "rules",
+                    "reason": "the records hold no usable evidence: no requirement of "
+                    f"{code} is met, and the customer sent no messages",
+                    "sources": [],
+                }
+            else:
+                assessment |= await _assessor(systems, state, found)
+            span.set_attribute("recommendation", str(assessment["recommendation"]))
+            span.set_attribute("assessed_by", assessment["by"])
+            span.set_attribute("rules.usable", found["usable"])
+        return {"assessment": assessment}
+
+    def after_assess(state: RoundState) -> str:
+        return "network_rules" if state["assessment"]["recommendation"] == "fight" else "approval"
+
+    async def network_rules(state: RoundState) -> RoundState:
+        with observe("network_rules", "chain", dispute_id=state["dispute_id"]) as span:
+            if systems.rules_search is None:
+                span.set_attribute("outcome", "off")
+                return {"passages": []}
+            query = _rules_query(state["dispute"], state.get("evidence", []))
+            try:
+                passages = await systems.rules_search(query)
+            except Exception as exc:  # the writer can go on without them
+                span.set_attribute("outcome", type(exc).__name__)
+                return {"passages": []}
+            span.set_attribute("passages", [p["id"] for p in passages])
+        return {"passages": passages}
 
     async def writer(state: RoundState) -> RoundState:
         drafts = state.get("drafts", 0) + 1
         with observe("writer", "agent", dispute_id=state["dispute_id"], draft=drafts) as span:
             request: Json = {"dispute": state["dispute"], "evidence": state.get("evidence", [])}
+            if state.get("passages"):
+                request["network_rules"] = [
+                    {"heading": p["heading"], "text": p["text"]} for p in state["passages"]
+                ]
             review = state.get("review")
             if review and not review["ok"]:
                 request |= {"previous_draft": state["draft"], "reviewer_fixes": review["fixes"]}
@@ -296,10 +388,15 @@ def build(
             review = _checked_in_code(state["draft"], state.get("evidence", []))
             if review is None:
                 model = systems.model("reviewer").with_structured_output(Review)
+                cited = {s for f in state["draft"].values() for s in f["sources"]}
+                records = state.get("records", {})
                 request = {
                     "dispute": state["dispute"],
                     "evidence": state.get("evidence", []),
                     "draft": state["draft"],
+                    "cited_records": {
+                        s: records[s]["record"] for s in sorted(cited) if s in records
+                    },
                 }
                 answer = await model.ainvoke(
                     [SystemMessage(prompts.REVIEWER), HumanMessage(json.dumps(request, indent=1))]
@@ -317,7 +414,12 @@ def build(
 
     def approval(state: RoundState) -> RoundState:
         decision: Json = interrupt(
-            {"draft": state["draft"], "review": state["review"], "evidence": state["evidence"]}
+            {
+                "assessment": state.get("assessment"),
+                "draft": state.get("draft"),
+                "review": state.get("review"),
+                "evidence": state.get("evidence", []),
+            }
         )
         update: RoundState = {"decision": decision}
         if decision["action"] == "edit":
@@ -326,7 +428,14 @@ def build(
         return update
 
     def after_approval(state: RoundState) -> str:
-        return END if state["decision"]["action"] == "drop" else "submit"
+        action = state["decision"]["action"]
+        if action == "drop":
+            return END
+        if action == "accept":
+            return "accept"
+        if action == "fight":
+            return "network_rules"
+        return "submit"
 
     async def submit(state: RoundState, config: RunnableConfig) -> RoundState:
         dispute_id = state["dispute_id"]
@@ -353,21 +462,102 @@ def build(
             span.set_attribute("outcome", "submitted")
         return {"submission": result}
 
+    async def accept(state: RoundState, config: RunnableConfig) -> RoundState:
+        dispute_id = state["dispute_id"]
+        key = idempotency_key(dispute_id, state["round"])
+        thread_id = config["configurable"]["thread_id"]
+        with observe("accept", "chain", dispute_id=dispute_id, idempotency_key=key) as span:
+            if before_submit is not None:
+                refusal = await before_submit(thread_id, dispute_id, key)
+                if refusal is not None:
+                    span.set_attribute("outcome", refusal["refused"])
+                    return {"submission": refusal}
+            try:
+                dispute = await call_tool(
+                    systems.processor, "get_dispute", {"dispute_id": dispute_id}
+                )
+                if dispute.get("closed_by") == "merchant":
+                    span.set_attribute("outcome", "already_at_processor")
+                    return {"submission": dispute}
+                args = {"dispute_id": dispute_id}
+                result = await call_tool(systems.processor, "accept_dispute", args)
+            except ToolRefused as exc:
+                span.set_attribute("outcome", exc.code)
+                return {"submission": {"refused": exc.code, "message": exc.message}}
+            span.set_attribute("outcome", "accepted")
+        return {"submission": result}
+
     graph = StateGraph(RoundState)
     graph.add_node("supervisor", supervisor)
     graph.add_node("evidence", evidence)  # type: ignore[arg-type]
+    graph.add_node("assess", assess)
+    graph.add_node("network_rules", network_rules)
     graph.add_node("writer", writer)
     graph.add_node("reviewer", reviewer)
     graph.add_node("approval", approval)
     graph.add_node("submit", submit)
+    graph.add_node("accept", accept)
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", fan_out, ["evidence"])
-    graph.add_edge("evidence", "writer")
+    graph.add_edge("evidence", "assess")
+    graph.add_conditional_edges("assess", after_assess, ["network_rules", "approval"])
+    graph.add_edge("network_rules", "writer")
     graph.add_edge("writer", "reviewer")
     graph.add_conditional_edges("reviewer", after_review, ["writer", "approval"])
-    graph.add_conditional_edges("approval", after_approval, ["submit", END])
+    graph.add_conditional_edges(
+        "approval", after_approval, ["submit", "accept", "network_rules", END]
+    )
     graph.add_edge("submit", END)
+    graph.add_edge("accept", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+async def _assessor(systems: Systems, state: RoundState, found: Json) -> Json:
+    """The assessor's recommendation, with its sources checked in code: any no tool
+    returned are dropped and flagged."""
+    records = state.get("records", {})
+    evidence = state.get("evidence", [])
+    shown = {item["source"] for item in evidence} | set(found["messages"])
+    shown |= {s for r in found["requirements"] for s in r["sources"]}
+    shown |= {s for f in found["against"] for s in f["sources"]}
+    request = {
+        "dispute": state["dispute"],
+        "rules": found,
+        "evidence": evidence,
+        "records": {s: records[s]["record"] for s in sorted(shown) if s in records},
+    }
+    model = systems.model("assessor").with_structured_output(Assessment)
+    answer = await model.ainvoke(
+        [SystemMessage(prompts.ASSESSOR), HumanMessage(json.dumps(request, indent=1))]
+    )
+    assert isinstance(answer, Assessment)
+    return {
+        "recommendation": answer.decision,
+        "by": "assessor",
+        "reason": answer.reason,
+        "sources": sorted({s for s in answer.sources if s in records}),
+        "flagged": sorted({s for s in answer.sources if s not in records}),
+    }
+
+
+def _rules_query(dispute: Json, evidence: list[Json]) -> str:
+    kinds = sorted({item["source"].split(":", 1)[0] for item in evidence})
+    words = [KIND_WORDS[k] for k in kinds if k in KIND_WORDS]
+    code = dispute["reason_code"].replace("_", " ")
+    return f"{code}: {dispute.get('reason', '')} Evidence: {', '.join(words) or 'none'}"
+
+
+def _records(messages: list[BaseMessage]) -> dict[str, Json]:
+    """Every record the agent's tools returned, by source id."""
+    found: dict[str, Json] = {}
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.status != "error" and message.name:
+            try:
+                result = json.loads(message.text)
+            except ValueError:
+                continue
+            rules.collect(message.name, result, found)
+    return found
 
 
 def _dispute_brief(dispute: Json) -> str:

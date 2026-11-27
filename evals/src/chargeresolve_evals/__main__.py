@@ -1,13 +1,15 @@
 """Runs the dispute evals against the running gateway, store, and processor (make evals).
 
 For the agents, then again for the template: seed afresh (the store's and processor's data,
-and ChargeResolve's runs), then for each case run the round, approve the draft
-automatically, submit, and read the issuer's decision, by its rules and after its noise
-(from the processor's records, which only the evals read). Prints the report and writes it
-to evals/reports/; with --write-baseline the run also becomes evals/baselines/disputes.json.
+and ChargeResolve's runs), then for each case run the round and follow its recommendation:
+approve the draft of a fight, accept an accept, and drop an incomplete round. Then read the
+issuer's decision, by its rules and after its noise (from the processor's records, which
+only the evals read). An accepted dispute is lost. The template fights every dispute.
+Prints the report and writes it to evals/reports/; with --write-baseline the run also
+becomes evals/baselines/disputes.json.
 
-Model calls cost about $0.05 a case for the agents (20 cases, about $1.05); the template
-makes none.
+Model calls cost about $0.075 a case for the agents (20 cases, about $1.50): the assessor
+on top of the rounds; the template makes none.
 """
 
 import argparse
@@ -18,6 +20,7 @@ import subprocess
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -56,7 +59,12 @@ async def _agents(w: Wired, case: Case, s: Seeded) -> Result:
     started = time.monotonic()
     try:
         view = await w.rounds.start_round(s.dispute_id)
-        decided = await w.rounds.resume_round(view.thread_id, "approve", by="evals")
+        assessment = view.state.get("assessment") or {}
+        recommendation = assessment.get("recommendation")
+        action = {"fight": "approve", "accept": "accept"}.get(recommendation or "", "drop")
+        result.decision = {"approve": "fought", "accept": "accepted"}.get(action, "incomplete")
+        result.by_rules_alone = assessment.get("by") == "rules"
+        decided = await w.rounds.resume_round(view.thread_id, action, by="evals")  # type: ignore[arg-type]
     except Exception as exc:
         result.error = repr(exc)[:300]
         result.facts = facts_found(s.facts, [])
@@ -66,11 +74,17 @@ async def _agents(w: Wired, case: Case, s: Seeded) -> Result:
     result.facts = facts_found(s.facts, evidence)
     result.dropped = len(view.state.get("dropped", []))
     result.sent_back = max(view.state.get("drafts", 1) - 1, 0)
-    result.fixes_open = not view.state.get("review", {}).get("ok", False)
+    result.fixes_open = fixes_open(view.state)
     result.outcome = decided.outcome
-    if decided.outcome is None:
+    if decided.outcome is None and result.decision != "incomplete":
         result.error = str(decided.state.get("submission"))
     return result
+
+
+def fixes_open(state: dict[str, Any]) -> bool:
+    """A draft reached approval with the reviewer's fixes left; a round with no draft (an
+    accept, or an incomplete round) has nothing to fix."""
+    return bool(state.get("draft")) and not state.get("review", {}).get("ok", False)
 
 
 async def _template(w: Wired, case: Case, s: Seeded) -> Result:
@@ -141,7 +155,9 @@ def add_by_rules(results: list[Result], database_url: str | None = None) -> None
     finally:
         engine.dispose()
     for r in results:
-        if r.outcome is not None:
+        if r.decision == "accepted" and r.outcome is not None:
+            r.outcome_by_rules = "lost"  # accepted: no submission for the issuer to decide
+        elif r.outcome is not None:
             r.outcome_by_rules = by_rules.get(r.dispute_id)
 
 

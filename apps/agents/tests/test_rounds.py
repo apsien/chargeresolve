@@ -1,8 +1,8 @@
 """A round through the graph with scripted models and fake tools: the evidence agents in
 parallel, the minimum sets, the checks in code, the reviewer's limit, approval, one
 submission per round, a fresh run after a drop, the decisions recorded before the processor
-is called, deadlines, and settling unfinished runs. The runs are recorded in a throwaway
-database."""
+is called, deadlines, settling unfinished runs, and fight or accept. The runs are recorded
+in a throwaway database."""
 
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -435,3 +435,165 @@ async def _age_decisions(engine: AsyncEngine, minutes: int) -> None:
         await conn.execute(
             update(Decision).values(decided_at=datetime.now(UTC) - timedelta(minutes=minutes))
         )
+
+
+# Fight or accept.
+
+NO_MESSAGES = ["order", "shipping", "history"]  # no conversations: the customer wrote nothing
+
+
+async def test_with_no_usable_evidence_the_rules_alone_recommend_accepting(
+    engine: AsyncEngine,
+) -> None:
+    # The fakes' delivery has no place, so it isn't in the order's city: no requirement met.
+    w = _world(engine, Script(agents=NO_MESSAGES, parallel=3))
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assessment = view.state["assessment"]
+    assert (assessment["recommendation"], assessment["by"]) == ("accept", "rules")
+    assert not assessment["rules"]["usable"]
+    assert "assessor" not in w.script.calls and "writer" not in w.script.calls
+    assert view.status == "awaiting_approval" and not view.state.get("draft")
+
+
+async def test_approve_and_edit_are_refused_without_a_draft(engine: AsyncEngine) -> None:
+    w = _world(engine, Script(agents=NO_MESSAGES, parallel=3))
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    for action in ("approve", "edit"):
+        with pytest.raises(RoundRefused) as refused:
+            await w.rounds.resume_round(view.thread_id, action, {}, by="sam")  # type: ignore[arg-type]
+        assert refused.value.code == "no_draft"
+    assert await w.rounds.decisions(RUN_1) == []
+
+
+async def test_accept_accepts_at_the_processor_once_and_is_recorded(engine: AsyncEngine) -> None:
+    w = _world(engine, Script(agents=NO_MESSAGES, parallel=3))
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    decided = await w.rounds.resume_round(view.thread_id, "accept", by="sam")
+
+    assert (decided.status, decided.outcome) == ("accepted", "lost")
+    assert w.processor.server.called("accept_dispute") == [{"dispute_id": DISPUTE_ID}]
+    assert w.processor.server.called("submit_evidence") == []
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.recommendation, row.answer) == ("accept", "accept", "answered")
+    assert row.idempotency_key == KEY
+    assert row.assessment is not None and row.assessment["by"] == "rules"
+    with pytest.raises(RoundRefused) as again:
+        await w.rounds.start_round(DISPUTE_ID)
+    assert again.value.code == "not_open"
+
+
+async def test_with_evidence_the_assessor_decides_and_a_fight_is_drafted(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)  # the customer's message is usable evidence
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assessment = view.state["assessment"]
+    assert (assessment["recommendation"], assessment["by"]) == ("fight", "assessor")
+    assert assessment["sources"] == [TRACKING]
+    assert assessment["rules"]["messages"] == ["message:cv_00042:1"]
+    assert w.script.calls["assessor"] == 1 and w.script.calls["writer"] == 1
+    assert view.state["draft"]
+
+
+async def test_the_assessor_sees_the_messages_in_full_and_its_unknown_sources_are_flagged(
+    engine: AsyncEngine,
+) -> None:
+    script = Script(
+        assessment={"decision": "accept", "reason": "Damaged.", "sources": ["message:nope:1"]}
+    )
+    w = _world(engine, script)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    [request] = script.inputs["assessor"]
+    assert '"text": "It arrived."' in request  # the message record itself
+    assessment = view.state["assessment"]
+    assert (assessment["recommendation"], assessment["sources"]) == ("accept", [])
+    assert assessment["flagged"] == ["message:nope:1"]
+    assert "writer" not in script.calls
+
+
+async def test_fight_overrides_an_accept_then_the_draft_comes_back_for_approval(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine, Script(agents=NO_MESSAGES, parallel=3))
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    fought = await w.rounds.resume_round(view.thread_id, "fight", by="sam")
+    approved = await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    assert fought.status == "awaiting_approval" and fought.state["draft"]
+    assert (approved.status, approved.outcome) == ("submitted", "won")
+    rows = await w.rounds.decisions(RUN_1)
+    assert [(r.decision, r.recommendation, r.answer) for r in rows] == [
+        ("fight", "accept", "none_needed"),
+        ("approve", "accept", "answered"),  # an override of the recommendation, counted
+    ]
+
+
+async def test_fight_is_refused_once_there_is_a_draft(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    with pytest.raises(RoundRefused) as refused:
+        await w.rounds.resume_round(view.thread_id, "fight", by="sam")
+
+    assert refused.value.code == "already_drafted"
+
+
+async def test_accept_is_offered_on_a_fight_recommendation(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    decided = await w.rounds.resume_round(view.thread_id, "accept", by="sam")
+
+    assert decided.status == "accepted"
+    [row] = await w.rounds.decisions(RUN_1)
+    assert (row.decision, row.recommendation) == ("accept", "fight")
+
+
+async def test_a_failed_required_agent_makes_the_round_incomplete(engine: AsyncEngine) -> None:
+    script = Script(looping={"shipping"}, minimum={"product_not_received": ["shipping"]})
+    w = _world(engine, script)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assessment = view.state["assessment"]
+    assert (assessment["recommendation"], assessment["by"]) == (None, "incomplete")
+    assert "shipping" in assessment["reason"]
+    assert "assessor" not in script.calls and not view.state.get("draft")
+    dropped = await w.rounds.resume_round(view.thread_id, "drop", by="evals")
+    assert dropped.status == "dropped"
+    [row] = await w.rounds.decisions(RUN_1)
+    assert row.recommendation is None and row.assessment is not None
+
+
+async def test_the_writer_is_given_the_networks_rules_and_the_reviewer_the_cited_records(
+    engine: AsyncEngine,
+) -> None:
+    passage = {"id": "pnr#x", "document": "pnr", "heading": "Tracking", "text": "Cite it."}
+    script = Script(passages=[passage])
+    w = _world(engine, script)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert view.state["passages"] == [passage]
+    [query] = script.queries
+    assert query.startswith("product not received:") and "carrier tracking" in query
+    assert '"text": "Cite it."' in script.inputs["writer"][0]
+    assert '"cited_records"' in script.inputs["reviewer"][0]
+    assert f'"{TRACKING}": {{' in script.inputs["reviewer"][0]
+
+
+async def test_a_failed_search_leaves_the_writer_without_the_rules(engine: AsyncEngine) -> None:
+    w = _world(engine, Script(passages=[], search_fails=True))
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    assert view.state["passages"] == [] and view.state["draft"]

@@ -5,7 +5,10 @@ name: chargeresolve
 # with Langfuse for traces. Host ports are apart from other local stacks' usual ones.
 services:
   postgres:
-    image: postgres:17
+    # Postgres 17 with the pgvector extension, for the networks' rules (rule_chunks).
+    # Debian 13 (trixie), as postgres:17 is: a volume's text sorting is tied to the OS's
+    # glibc, so a different Debian refuses to create databases from it.
+    image: pgvector/pgvector:0.8.6-pg17-trixie
     environment:
       POSTGRES_USER: chargeresolve
       POSTGRES_PASSWORD: chargeresolve

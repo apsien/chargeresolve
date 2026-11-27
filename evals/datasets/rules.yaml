@@ -1,0 +1,35 @@
+# The retrieval eval (make rules-eval): questions about the networks' rules
+# (config/rules/networks/), each with the sections that answer it. A section's id is
+# <document>#<its heading, lowercased, words joined by hyphens>; the text before the first
+# heading is #overview.
+questions:
+  - q: "product not received: which fields carry the tracking number and the carrier?"
+    expected: [product_not_received#tracking-and-delivery-fields]
+  - q: "the package was signed for at the customer's address; how is that shown?"
+    expected: [product_not_received#proof-of-delivery-and-signatures]
+  - q: "the order was refunded before the customer said it never arrived"
+    expected: [product_not_received#refund-already-given, credit_not_processed#credit-already-given]
+  - q: "the return label was created but the goods never came back to the store"
+    expected: [credit_not_processed#returns-that-never-arrived]
+  - q: "how to show the customer accepted the refund policy at checkout"
+    expected: [credit_not_processed#refund-policy-and-its-disclosure]
+  - q: "the store received the returned item but never refunded it: should it respond?"
+    expected: [credit_not_processed#when-not-to-respond]
+  - q: "the customer wrote that the jacket was great and they had been wearing it"
+    expected: [product_unacceptable#the-cardholder-s-own-words]
+  - q: "item said to be not as described: which field shows what the product page said?"
+    expected: [product_unacceptable#product-description]
+  - q: "delivered, and the customer never started a return or complained"
+    expected: [product_unacceptable#no-return-attempted]
+  - q: "the customer reported damage and support never replied"
+    expected: [product_unacceptable#when-not-to-respond]
+  - q: "cardholder says they didn't make the purchase, but bought from the same IP before"
+    expected: [fraudulent#earlier-undisputed-charges, fraudulent#what-answers-the-dispute]
+  - q: "billing address check failed and the goods went to another city"
+    expected: [fraudulent#card-checks, fraudulent#when-not-to-respond]
+  - q: "which fields give the cardholder's name and billing address?"
+    expected: [fraudulent#cardholder-details]
+  - q: "charged twice: the other charge was for a separate order"
+    expected: [duplicate#the-other-charge, duplicate#separate-orders]
+  - q: "the same order was charged twice and the second charge was never refunded"
+    expected: [duplicate#when-not-to-respond]

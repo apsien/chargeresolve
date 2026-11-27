@@ -6,7 +6,7 @@ ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support mcp-pin \
-	smoke-llm evals lint fmt typecheck test check
+	smoke-llm rules rules-eval evals lint fmt typecheck test check
 
 install:
 	uv sync
@@ -67,7 +67,17 @@ mcp-pin:
 smoke-llm:
 	uv run python -m chargeresolve_gateway.smoke
 
-# The dispute evals against the running services (model calls: about $1.05). Re-seeds.
+# The networks' rules (config/rules/networks/), embedded into rule_chunks through the running
+# gateway (Voyage, well under a cent; needs VOYAGE_API_KEY in .env). Run after changing them.
+rules: migrate
+	uv run python -m chargeresolve_agents.retrieval
+
+# The retrieval eval: recall@5 and MRR by words, by meaning, merged, and reranked
+# (Voyage, well under a cent). Needs `make rules` first.
+rules-eval:
+	uv run python -m chargeresolve_evals.rules
+
+# The dispute evals against the running services (model calls: about $1.50). Re-seeds.
 # BASELINE=write makes this run the baseline in evals/baselines/.
 evals:
 	uv run python -m chargeresolve_evals $(if $(BASELINE),--write-baseline)

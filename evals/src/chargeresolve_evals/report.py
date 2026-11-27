@@ -42,7 +42,15 @@ def render(results: Json, baseline: Json | None) -> str:
         "",
         "| | Agents | Template |",
         "|---|---|---|",
-        f"| Win rate, by the rules | {_rate(agents)} | {_rate(template)} |",
+        f"| Win rate, by the rules (an accept counts as a loss) | {_rate(agents)} "
+        f"| {_rate(template)} |",
+        f"| Win rate over disputes fought, by the rules | {_fought(agents)} "
+        f"| {_fought(template)} |",
+        f"| Correct decisions: winnable fought, unwinnable accepted | "
+        f"{_correct(agents)} | {_correct(template)} |",
+        f"| Winnable disputes accepted by the rules alone | "
+        f"{agents.get('winnable_accepted_by_rules', 0)} | - |",
+        f"| Rounds incomplete (dropped) | {agents.get('incomplete', 0)} | - |",
         f"| Winnable disputes won, by the rules | {agents['winnable_won']}/{agents['winnable']} "
         f"| {template['winnable_won']}/{template['winnable']} |",
         f"| Money recovered, by the rules | {_money(agents['recovered_by_rules_cents'])} of "
@@ -125,8 +133,13 @@ def _compared(baseline: Json, agents: Json) -> list[str]:
 
 
 def _outcomes(r: Json) -> str:
+    if r.get("decision") == "incomplete":
+        return "incomplete, dropped"
     if r["outcome"] is None:
         return f"failed: {r['error']}"
+    if r.get("decision") == "accepted":
+        by = " by the rules alone" if r.get("by_rules_alone") else ""
+        return f"accepted{by}"
     return f"{r['outcome_by_rules']}, {r['outcome']}"
 
 
@@ -145,6 +158,23 @@ def write(results: Json, write_baseline: bool) -> Path:
 
 def _rate(s: Json) -> str:
     return f"{s['win_rate']:.0%} ({s.get('won_by_rules', s['won'])}/{s['cases']})"
+
+
+def _fought(s: Json) -> str:
+    fought = s.get("fought", s["cases"])
+    won = s.get("fought_won_by_rules", s.get("won_by_rules", s["won"]))
+    return f"{won / fought:.0%} ({won}/{fought})" if fought else "-"
+
+
+def _correct(s: Json) -> str:
+    """Winnable disputes fought and unwinnable ones accepted, of all cases."""
+    if "winnable_fought" not in s:
+        return "-"
+    right = s["winnable_fought"] + s["unwinnable_accepted"]
+    return (
+        f"{right}/{s['cases']} ({s['winnable_fought']}/{s['winnable']} fought, "
+        f"{s['unwinnable_accepted']}/{s['unwinnable']} accepted)"
+    )
 
 
 def _money(cents: int) -> str:

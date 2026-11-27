@@ -72,6 +72,10 @@ class Result:
     sent_back: int = 0  # drafts the reviewer sent back to the writer
     fixes_open: bool = False  # the draft reached approval with the reviewer's fixes left
     seconds: float = 0.0  # the round's time, start to submission
+    # What the round recommended, and the runner followed: fought, accepted, or incomplete
+    # (dropped); None for the template, which fights everything.
+    decision: str | None = None
+    by_rules_alone: bool = False  # accepted by the rules, without the assessor
 
 
 def facts_found(facts: list[Json], evidence: list[Json]) -> list[Json]:
@@ -94,6 +98,9 @@ def summary(results: list[Result]) -> Json:
     noise; money recovered is shown both ways, the final decision being what the merchant
     gets."""
     decided = [r for r in results if r.outcome is not None]
+    incomplete = [r for r in results if r.decision == "incomplete"]
+    fought = [r for r in decided if r.decision in ("fought", None)]
+    accepted = [r for r in results if r.decision == "accepted"]
     won = [r for r in decided if r.outcome == "won"]
     by_rules = [r for r in decided if r.outcome_by_rules == "won"]
     facts = [f for r in results for f in r.facts]
@@ -101,7 +108,16 @@ def summary(results: list[Result]) -> Json:
     timed = [r.seconds for r in decided if r.seconds]
     return {
         "cases": len(results),
-        "failed_runs": len(results) - len(decided),
+        "failed_runs": len(results) - len(decided) - len(incomplete),
+        "incomplete": len(incomplete),
+        "fought": len(fought),
+        "fought_won_by_rules": sum(1 for r in fought if r.outcome_by_rules == "won"),
+        "accepted": len(accepted),
+        # Correct decisions: winnable disputes fought, and unwinnable ones accepted.
+        "winnable_fought": sum(1 for r in fought if r.winnable),
+        "unwinnable_accepted": sum(1 for r in accepted if not r.winnable),
+        "unwinnable": sum(1 for r in results if not r.winnable),
+        "winnable_accepted_by_rules": sum(1 for r in accepted if r.winnable and r.by_rules_alone),
         "won_by_rules": len(by_rules),
         "win_rate": len(by_rules) / len(results) if results else 0.0,
         "winnable_won": sum(1 for r in by_rules if r.winnable),
