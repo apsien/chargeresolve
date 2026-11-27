@@ -83,11 +83,13 @@ def test_disputes_are_listed_oldest_first_and_per_merchant(
     assert client.get("/merchants/other-merchant/disputes/dp_0001").status_code == 404
 
 
-def test_disputes_created_after(client: TestClient, seeded: Seeded) -> None:
+def test_disputes_created_since_a_time_include_that_time(
+    client: TestClient, seeded: Seeded
+) -> None:
     newest = max(seeded.disputes, key=lambda d: d["created_at"])
-    after = (newest["created_at"] - timedelta(seconds=1)).isoformat()
+    since = newest["created_at"].isoformat()
 
-    listed = client.get(f"/merchants/{MERCHANT}/disputes", params={"created_after": after})
+    listed = client.get(f"/merchants/{MERCHANT}/disputes", params={"created_since": since})
 
     assert [d["id"] for d in listed.json()["disputes"]] == [newest["id"]]
 

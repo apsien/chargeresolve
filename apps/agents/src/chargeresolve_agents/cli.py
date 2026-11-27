@@ -1,7 +1,10 @@
 """The analyst's command line for the sample merchant's disputes.
 
-chargeresolve disputes                        the merchant's disputes, their deadlines, and
-                                              their latest runs; settles unfinished runs
+chargeresolve poll                            records the disputes the merchant's processor
+                                              opened since the last poll
+chargeresolve disputes                        polls, then lists the merchant's recorded
+                                              disputes, their deadlines, and their latest
+                                              runs; settles unfinished runs
 chargeresolve run <dispute_id>                runs a new round to approval: shows the
                                               recommendation (fight or accept), and the
                                               draft on fight
@@ -19,6 +22,9 @@ chargeresolve decide <dispute_id> drop        drops it; a later run starts afres
 decide also takes --by <name> (who decided; the login name by default) and --reason "..."
 (optional, in a few words). After the deadline, only drop is accepted.
 
+Every command takes --merchant <id> (before the command) for a merchant other than the
+default, larkfield-outdoor: e.g. larkfield-outdoor-stripe, whose processor is Stripe.
+
 Traces go to the local OpenTelemetry collector when it is running (port 4328), as for the
 services `make run-*` starts.
 """
@@ -35,28 +41,49 @@ from pathlib import Path
 from typing import Any
 
 import chargeresolve_telemetry as telemetry
+from chargeresolve_adapters.mcp import ToolRefused
+from chargeresolve_agents import intake
 from chargeresolve_agents.rounds import RoundRefused, RunView, deadline
+from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
+from chargeresolve_domain.errors import UpstreamError
 
 COLLECTOR = ("localhost", 4328)
 Json = dict[str, Any]
 
 
-async def disputes(w: Wired) -> None:
-    listed = await w.systems.processor.call("list_disputes", {})
+async def poll(w: Wired, merchant: str) -> intake.Polled:
+    polled = await intake.poll(w.engine, w.systems.processor, merchant, w.processor)
+    since = f" since {polled.since.isoformat(timespec='seconds')}" if polled.since else ""
+    print(f"Polled {w.processor} for {merchant}{since}: {len(polled.new)} new")
+    for d in polled.new:
+        print(f"  {d['dispute_id']}  {d['reason_code']}  {d['amount']}, opened {d['opened_on']}")
+    return polled
+
+
+async def disputes(w: Wired, merchant: str) -> None:
+    await poll(w, merchant)
+    live = {
+        d["dispute_id"]: d
+        for d in (await w.systems.processor.call("list_disputes", {}))["disputes"]
+    }
+    width = max([len(r["dispute_id"]) for r in await intake.recorded(w.engine, merchant)] + [9])
     print(
-        f"{'dispute':<9} {'reason':<22} {'amount':>10} {'status':<15} "
+        f"\n{'dispute':<{width}} {'reason':<22} {'amount':>10} {'status':<15} "
         f"{'deadline':<17} {'left':>7}  latest run"
     )
     settled: list[str] = []
-    for d in listed["disputes"]:
+    for row in await intake.recorded(w.engine, merchant):
+        d = live.get(row["dispute_id"]) or await w.systems.processor.call(
+            "get_dispute", {"dispute_id": row["dispute_id"]}
+        )
         if await w.rounds.latest(d["dispute_id"]) is not None:
             settled += await w.rounds.settle(d)
         run = await w.rounds.latest(d["dispute_id"])
         latest = f"{run.thread_id} {run.status}" if run else "-"
         left = _time_left(d) if d["status"] == "needs_response" else ""
         print(
-            f"{d['dispute_id']:<9} {d['reason_code']:<22} {d['amount']:>10} "
+            f"{d['dispute_id']:<{width}} {d['reason_code']:<22} {d['amount']:>10} "
             f"{d['status']:<15} {_deadline(d):<17} {left:>7}  {latest}"
         )
     for line in settled:
@@ -94,7 +121,9 @@ async def decide(
     )
     for warning in view.warnings:
         print(f"warning: {warning}")
-    if view.status == "submitted":
+    if view.status == "submitted" and view.outcome is None:
+        print(f"{view.thread_id}: submitted; under review at the processor")
+    elif view.status == "submitted":
         print(f"{view.thread_id}: submitted; the issuer decided: {view.outcome}")
     elif view.status == "accepted":
         print(f"{view.thread_id}: accepted; the dispute is lost, closed by the merchant")
@@ -209,23 +238,31 @@ def _collector_running() -> bool:
 
 
 async def _main(args: argparse.Namespace) -> None:
-    async with wired() as w:
+    settings = Settings(merchant=args.merchant) if args.merchant else Settings()
+    async with wired(settings) as w:
         try:
-            if args.command == "disputes":
-                await disputes(w)
+            if args.command == "poll":
+                await poll(w, settings.merchant)
+            elif args.command == "disputes":
+                await disputes(w, settings.merchant)
             elif args.command == "run":
                 await run(w, args.dispute_id)
             else:
                 await decide(w, args.dispute_id, args.action, args.file, args.by, args.reason)
-        except RoundRefused as exc:
+        except (RoundRefused, ToolRefused) as exc:
             print(f"{exc.code.replace('_', ' ')}: {exc.message}")
+            sys.exit(1)
+        except UpstreamError as exc:
+            print(f"unavailable: {exc}")
             sys.exit(1)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="chargeresolve", description=__doc__.splitlines()[0])
+    parser.add_argument("--merchant", help="the merchant (default: larkfield-outdoor)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("disputes", help="the merchant's disputes")
+    commands.add_parser("poll", help="record the processor's new disputes")
+    commands.add_parser("disputes", help="poll, then the merchant's disputes")
     run_parser = commands.add_parser("run", help="run a new draft to approval")
     run_parser.add_argument("dispute_id")
     decide_parser = commands.add_parser(

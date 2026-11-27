@@ -30,12 +30,26 @@
           "SubmissionView": {
             "properties": {
               "idempotency_key": {
-                "title": "Idempotency Key",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Idempotency Key"
               },
               "submitted_at": {
-                "title": "Submitted At",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Submitted At"
               }
             },
             "required": [
@@ -96,6 +110,10 @@
             "title": "Evidence Due By",
             "type": "string"
           },
+          "opened_at": {
+            "title": "Opened At",
+            "type": "string"
+          },
           "opened_on": {
             "title": "Opened On",
             "type": "string"
@@ -138,6 +156,7 @@
           "charge_id",
           "order_id",
           "opened_on",
+          "opened_at",
           "evidence_due_by",
           "days_left",
           "decided_on"
@@ -151,7 +170,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "A charge: amount and refunds, the card's brand, last four digits, and fingerprint, the billing address and CVC checks, the IP address the order was placed from, and the other charges on the same card with their IP addresses and whether each was disputed. Never a full card number.",
+      "description": "A charge: amount and refunds, the card's brand, last four digits, and fingerprint, the billing address and CVC checks, the IP address the order was placed from (when the processor records it), and the other charges on the same card with whether each was disputed. Never a full card number.",
       "inputSchema": {
         "properties": {
           "charge_id": {
@@ -188,8 +207,15 @@
                 "type": "boolean"
               },
               "ip_address": {
-                "title": "Ip Address",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ip Address"
               },
               "order_id": {
                 "title": "Order Id",
@@ -247,8 +273,15 @@
             "type": "string"
           },
           "ip_address": {
-            "title": "Ip Address",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
           },
           "order_id": {
             "title": "Order Id",
@@ -310,12 +343,26 @@
           "SubmissionView": {
             "properties": {
               "idempotency_key": {
-                "title": "Idempotency Key",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Idempotency Key"
               },
               "submitted_at": {
-                "title": "Submitted At",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Submitted At"
               }
             },
             "required": [
@@ -376,6 +423,10 @@
             "title": "Evidence Due By",
             "type": "string"
           },
+          "opened_at": {
+            "title": "Opened At",
+            "type": "string"
+          },
           "opened_on": {
             "title": "Opened On",
             "type": "string"
@@ -418,6 +469,7 @@
           "charge_id",
           "order_id",
           "opened_on",
+          "opened_at",
           "evidence_due_by",
           "days_left",
           "decided_on"
@@ -431,10 +483,10 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "The merchant's disputes, oldest first: reason code, amount, status, and the deadline for evidence. Only those opened after created_after, when given.",
+      "description": "The merchant's disputes, oldest first: reason code, amount, status, and the deadline for evidence. Only those opened at or after created_since, when given.",
       "inputSchema": {
         "properties": {
-          "created_after": {
+          "created_since": {
             "anyOf": [
               {
                 "type": "string"
@@ -445,7 +497,7 @@
             ],
             "default": null,
             "description": "An ISO date-time, e.g. 2026-11-20T00:00:00Z.",
-            "title": "Created After"
+            "title": "Created Since"
           }
         },
         "title": "list_disputesArguments",
@@ -505,6 +557,10 @@
                 "title": "Evidence Due By",
                 "type": "string"
               },
+              "opened_at": {
+                "title": "Opened At",
+                "type": "string"
+              },
               "opened_on": {
                 "title": "Opened On",
                 "type": "string"
@@ -547,6 +603,7 @@
               "charge_id",
               "order_id",
               "opened_on",
+              "opened_at",
               "evidence_due_by",
               "days_left",
               "decided_on"
@@ -557,12 +614,26 @@
           "SubmissionView": {
             "properties": {
               "idempotency_key": {
-                "title": "Idempotency Key",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Idempotency Key"
               },
               "submitted_at": {
-                "title": "Submitted At",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Submitted At"
               }
             },
             "required": [
@@ -601,7 +672,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Submits the evidence for a dispute, once; the dispute goes under review, the issuer decides it, and it comes back won or lost. Each field is text with the sources it rests on. Repeating the same key with the same evidence returns the first result; a different key or different evidence is refused.",
+      "description": "Submits the evidence for a dispute, once; the dispute goes under review, and the issuer decides it won or lost. Each field is text with the sources it rests on; sources gives each cited source's label, for processors that take documents. Repeating the same key with the same evidence returns the first result; a different key or different evidence is refused.",
       "inputSchema": {
         "$defs": {
           "Evidence": {
@@ -801,6 +872,35 @@
             ],
             "title": "EvidenceField",
             "type": "object"
+          },
+          "SourceLabel": {
+            "properties": {
+              "document_url": {
+                "anyOf": [
+                  {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "A document the source links to, if any.",
+                "title": "Document Url"
+              },
+              "label": {
+                "description": "What the source is, for a reader: e.g. 'Tracking event 4: 12 Nov, delivered, Portland OR'.",
+                "maxLength": 300,
+                "title": "Label",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "title": "SourceLabel",
+            "type": "object"
           }
         },
         "properties": {
@@ -816,6 +916,22 @@
             "description": "A key for this submission, e.g. dp_0001:round-1.",
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/SourceLabel"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Each cited source id's label, e.g. {'tracking:LO-1-F1:4': ...}.",
+            "title": "Sources"
           }
         },
         "required": [
@@ -832,12 +948,26 @@
           "SubmissionView": {
             "properties": {
               "idempotency_key": {
-                "title": "Idempotency Key",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Idempotency Key"
               },
               "submitted_at": {
-                "title": "Submitted At",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Submitted At"
               }
             },
             "required": [
@@ -898,6 +1028,10 @@
             "title": "Evidence Due By",
             "type": "string"
           },
+          "opened_at": {
+            "title": "Opened At",
+            "type": "string"
+          },
           "opened_on": {
             "title": "Opened On",
             "type": "string"
@@ -940,6 +1074,7 @@
           "charge_id",
           "order_id",
           "opened_on",
+          "opened_at",
           "evidence_due_by",
           "days_left",
           "decided_on"

@@ -74,11 +74,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         return {"status": "ok", "version": telemetry.VERSION}
 
     @app.get("/merchants/{merchant}/disputes")
-    def list_disputes(merchant: str, created_after: datetime | None = None) -> Json:
+    def list_disputes(merchant: str, created_since: datetime | None = None) -> Json:
         d = schema.disputes
         query = select(d).where(d.c.merchant == merchant).order_by(d.c.created_at, d.c.id)
-        if created_after is not None:
-            query = query.where(d.c.created_at > created_after)
+        if created_since is not None:
+            query = query.where(d.c.created_at >= created_since)
         now = datetime.now(UTC)
         with engine.connect() as conn:
             rows = conn.execute(query).mappings().all()

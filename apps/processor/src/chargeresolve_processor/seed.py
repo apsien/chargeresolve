@@ -9,6 +9,11 @@ marks its store and processor as simulated: otherwise it is skipped, or refused 
 with --merchant. The same seed and sizes always give the same orders,
 charges, disputes, and facts; dates are relative to now, so they move with the day.
 
+A few recently delivered orders are reserved for the Stripe merchant (larkfield-outdoor-stripe):
+the simulated processor gets no charge for them and the planter never picks them, and they go
+to its `reserved_orders` table for `make stripe-seed`. They are delivered more recently than
+any order the planter picks from, so reserving them changes nothing else in the seed.
+
 Each dispute is one scenario. Its facts name their sources as the tools return them
 (order:, tracking:, refund:, return:, charge:), and its hidden rule says what evidence wins
 it (issuer.py); both go to the processor's `planted` table, which its API never returns.
@@ -40,6 +45,9 @@ from chargeresolve_support.settings import Settings as SupportSettings
 Row = dict[str, Any]
 
 MERCHANT = "larkfield-outdoor"
+STRIPE_MERCHANT = "larkfield-outdoor-stripe"
+RESERVED = 6  # orders reserved for the Stripe merchant
+RESERVED_DAYS = (1, 9)  # delivered this many days ago: before the planter's youngest pool
 STORE = "outdoor"
 EVIDENCE_DAYS = 21
 RETURN_WINDOW_DAYS = 30
@@ -72,6 +80,7 @@ class Seeded:
     charges: list[Row]
     disputes: list[Row]
     planted: list[Row]
+    reserved: list[str] = field(default_factory=list)  # order ids, for the Stripe merchant
     signed: dict[str, str] = field(default_factory=dict)  # shipment id -> who signed
     support: SupportData = field(default_factory=SupportData)
 
@@ -96,7 +105,8 @@ class _Planting:
 def plant(data: Dataset, rng: random.Random, now: datetime) -> Seeded:
     """Charges for the store's orders, then disputes on chosen orders, changing `data` (and
     planting conversations and signatures) to plant each dispute's facts."""
-    charges = _charges(data, rng)
+    reserved = reserve(data, now)
+    charges = _charges(data, rng, skip=set(reserved))
     ctx = _Planting(data, rng, now, charges, SupportData())
     picker = _Picker(data, rng, now)
     cases: list[tuple[str, str, Row, list[Row], Row]] = []
@@ -140,7 +150,29 @@ def plant(data: Dataset, rng: random.Random, now: datetime) -> Seeded:
         planted.append(
             {"dispute_id": dispute_id, "scenario": scenario, "rule": rule, "facts": facts}
         )
-    return Seeded(charges, disputes, planted, ctx.signed, ctx.support)
+    return Seeded(charges, disputes, planted, reserved, ctx.signed, ctx.support)
+
+
+def reserve(data: Dataset, now: datetime) -> list[str]:
+    """The orders reserved for the Stripe merchant: delivered RESERVED_DAYS ago (more
+    recently than the planter's pools), never refunded, not a planted scenario's, and not a
+    frequent refunder's; the first RESERVED by id. Draws nothing from the seed's random
+    numbers, so the rest of the seed is the same with or without them."""
+    refunded = {r["order_id"] for r in data.refunds}
+    scenario = {i for ids in data.scenarios.values() for i in ids}
+    shipped = {f["order_id"]: f for f in data.fulfillments}
+    low, high = RESERVED_DAYS
+    fits = [
+        o["id"]
+        for o in data.orders
+        if o["status"] == "delivered"
+        and o["id"] not in refunded
+        and o["id"] not in scenario
+        and o["customer_id"] not in scenario
+        and shipped.get(o["id"], {}).get("delivered_at") is not None
+        and low <= (now - shipped[o["id"]]["delivered_at"]).days <= high
+    ]
+    return sorted(fits)[:RESERVED]
 
 
 class _Picker:
@@ -394,8 +426,9 @@ def _history(order: Row, charge: Row, charges: list[Row], data: Dataset) -> list
     ]
 
 
-def _charges(data: Dataset, rng: random.Random) -> list[Row]:
-    """One charge per order that wasn't cancelled; one card per customer."""
+def _charges(data: Dataset, rng: random.Random, skip: set[str]) -> list[Row]:
+    """One charge per order that wasn't cancelled or reserved for another processor; one
+    card per customer."""
     cards = {}
     for customer in data.customers:
         cards[customer["id"]] = (
@@ -406,7 +439,7 @@ def _charges(data: Dataset, rng: random.Random) -> list[Row]:
         )
     charges = []
     for order in data.orders:
-        if order["status"] == "cancelled":
+        if order["status"] == "cancelled" or order["id"] in skip:
             continue
         brand, last4, fingerprint, ip = cards[order["customer_id"]]
         charges.append(
@@ -458,6 +491,11 @@ def load(engine: Engine, seeded: Seeded) -> None:
         conn.execute(schema.charges.insert(), seeded.charges)
         conn.execute(schema.disputes.insert(), seeded.disputes)
         conn.execute(schema.planted.insert(), seeded.planted)
+        if seeded.reserved:
+            conn.execute(
+                schema.reserved_orders.insert(),
+                [{"order_id": o, "merchant": STRIPE_MERCHANT} for o in seeded.reserved],
+            )
 
 
 def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[Dataset, Seeded]:
@@ -531,7 +569,8 @@ def main() -> None:
         f"{len(data.returns)} returns. Processor: {len(seeded.charges)} charges, "
         f"{len(seeded.disputes)} disputes ({', '.join(f'{k} {v}' for k, v in counts.items())}). "
         f"Support: {len(seeded.support.conversations)} conversations. "
-        f"Carrier: {len({f['tracking_number'] for f in data.fulfillments})} shipments."
+        f"Carrier: {len({f['tracking_number'] for f in data.fulfillments})} shipments. "
+        f"Reserved for {STRIPE_MERCHANT}: {len(seeded.reserved)} orders."
     )
 
 

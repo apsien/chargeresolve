@@ -2,6 +2,9 @@ id: larkfield-outdoor
 name: Larkfield Outdoor
 # The store in the simulated systems, which also names its MCP token.
 store: outdoor
+# The processor's MCP server: processor (the simulated one), or stripe (the bridge to
+# Stripe's API, apps/stripe_bridge).
+processor: processor
 # Which of the merchant's systems are the simulated ones: `make seed` replaces only those.
 simulated:
   store: true

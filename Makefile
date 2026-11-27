@@ -5,7 +5,7 @@ TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPOR
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
-	run-support mcp-pin \
+	run-support run-stripe stripe-seed mcp-pin \
 	smoke-llm rules rules-eval evals lint fmt typecheck test check
 
 install:
@@ -55,10 +55,22 @@ run-carrier:
 run-support:
 	$(TELEMETRY) uv run uvicorn chargeresolve_support.main:app --reload --port 8105
 
+# The Stripe bridge: Stripe's test mode behind the processor's MCP tools, for the Stripe
+# merchant (larkfield-outdoor-stripe). Needs STRIPE_TEST_SECRET_KEY and STRIPE_MCP_TOKENS.
+run-stripe:
+	$(TELEMETRY) uv run uvicorn chargeresolve_stripe.main:app --reload --port 8106
+
+# Test-mode payments in Stripe for orders `make seed` reserved for the Stripe merchant, with
+# Stripe's dispute test payment methods, so Stripe opens test disputes on them (free).
+# make stripe-seed [COUNT=3]
+stripe-seed:
+	uv run python -m chargeresolve_stripe.seed $(if $(COUNT),--count $(COUNT))
+
 # The MCP servers' tools against their reviewed copies (config/mcp/<server>.json): shows the
-# differences; WRITE=1 makes the live tools the reviewed copy. Needs the four servers running,
-# with STORE_MCP_TOKENS, PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS, and SUPPORT_MCP_TOKENS in .env.
-# make mcp-pin [SERVER=store|processor|carrier|support] [WRITE=1]
+# differences; WRITE=1 makes the live tools the reviewed copy. Needs the five servers running,
+# with STORE_MCP_TOKENS, PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS, SUPPORT_MCP_TOKENS, and
+# STRIPE_MCP_TOKENS in .env.
+# make mcp-pin [SERVER=store|processor|carrier|support|stripe] [WRITE=1]
 mcp-pin:
 	uv run python -m chargeresolve_adapters.mcp_pin $(if $(SERVER),--server $(SERVER)) $(if $(WRITE),--write)
 

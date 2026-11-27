@@ -1,12 +1,14 @@
 """Shows how an MCP server's tools differ from their reviewed copy, and with --write makes
 the live tools the reviewed copy (`make mcp-pin`, `make mcp-pin WRITE=1`).
 
-python -m chargeresolve_adapters.mcp_pin [--server store|processor|carrier|support] [--write]
+python -m chargeresolve_adapters.mcp_pin [--server store|processor|carrier|support|stripe]
+    [--write]
 
 Read the differences before writing: the descriptions are what the model reads, and the
 schemas what it may send and gets back. Each server is the one at STORE_URL, PROCESSOR_URL,
-CARRIER_URL, or SUPPORT_URL, called with the sample merchant's token from STORE_MCP_TOKENS,
-PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS, or SUPPORT_MCP_TOKENS. Without --server, all four.
+CARRIER_URL, SUPPORT_URL, or STRIPE_URL (the Stripe bridge), called with the sample
+merchant's token from STORE_MCP_TOKENS, PROCESSOR_MCP_TOKENS, CARRIER_MCP_TOKENS,
+SUPPORT_MCP_TOKENS, or STRIPE_MCP_TOKENS (the Stripe merchant's). Without --server, all five.
 """
 
 import argparse
@@ -23,8 +25,9 @@ from chargeresolve_adapters.mcp import McpTools, differences, load_pins, pinned_
 from chargeresolve_adapters.settings import Settings
 
 MERCHANT = "larkfield-outdoor"
+STRIPE_MERCHANT = "larkfield-outdoor-stripe"
 STORE = "outdoor"
-SERVERS = ("store", "processor", "carrier", "support")
+SERVERS = ("store", "processor", "carrier", "support", "stripe")
 
 
 async def pin(server: str, settings: Settings, write: bool) -> None:
@@ -33,6 +36,7 @@ async def pin(server: str, settings: Settings, write: bool) -> None:
         "processor": (settings.processor_url, settings.processor_mcp_tokens, MERCHANT),
         "carrier": (settings.carrier_url, settings.carrier_mcp_tokens, MERCHANT),
         "support": (settings.support_url, settings.support_mcp_tokens, MERCHANT),
+        "stripe": (settings.stripe_url, settings.stripe_mcp_tokens, STRIPE_MERCHANT),
     }[server]
     token: SecretStr | None = tokens.get(key)
     if token is None:

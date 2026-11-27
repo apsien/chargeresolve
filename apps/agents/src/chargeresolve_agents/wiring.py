@@ -1,15 +1,19 @@
 """The real systems for the graph: the MCP servers through the reviewed tool copies, the
-model gateway, and Postgres for the runs, the checkpoints, and the networks' rules."""
+model gateway, and Postgres for the runs, the checkpoints, and the networks' rules. The
+merchant's processor server is the one its merchant.yaml names: `processor` (the simulated
+one) or `stripe` (the Stripe bridge)."""
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx2
+import yaml
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import SecretStr
 from sqlalchemy import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import McpTools, load_pins
@@ -22,12 +26,18 @@ from chargeresolve_agents.settings import Settings
 # A model call waits for the gateway's retries and fallbacks; a tool call doesn't take long.
 MODEL_TIMEOUT_S = 600.0
 TOOL_TIMEOUT_S = 30.0
+MERCHANTS_DIR = Path("config/merchants")
+# A processor's limit on a response's text, in characters across its fields: Stripe's
+# "combined character count of all fields is limited to 150,000" (its disputes API).
+TEXT_LIMITS = {"stripe": 150_000}
 
 
 @dataclass(frozen=True)
 class Wired:
     rounds: Rounds
     systems: graph.Systems
+    engine: AsyncEngine  # ChargeResolve's database
+    processor: str  # the merchant's processor server: processor or stripe
 
 
 @asynccontextmanager
@@ -48,14 +58,12 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
         store = await _tools(
             stack, adapters.store_url, adapters.store_mcp_tokens, settings.store, "store", adapters
         )
-        processor = await _tools(
-            stack,
-            adapters.processor_url,
-            adapters.processor_mcp_tokens,
-            settings.merchant,
-            "processor",
-            adapters,
-        )
+        server = processor_server(settings.merchant)
+        processor_url, tokens = {
+            "processor": (adapters.processor_url, adapters.processor_mcp_tokens),
+            "stripe": (adapters.stripe_url, adapters.stripe_mcp_tokens),
+        }[server]
+        processor = await _tools(stack, processor_url, tokens, settings.merchant, server, adapters)
 
         carrier = await _tools(
             stack,
@@ -90,6 +98,7 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             minimum=graph.load_minimum(settings.rules_dir / "agents.yaml"),
             requirements=rules.load_requirements(settings.rules_dir / "requirements.yaml"),
             rules_search=search.search,
+            text_limit=TEXT_LIMITS.get(server),
         )
         url = make_url(settings.database_url)
         checkpointer = await stack.enter_async_context(
@@ -99,7 +108,18 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
         )
         await checkpointer.setup()  # its own tables, created once
         rounds = Rounds(engine, systems, checkpointer, settings.merchant)
-        yield Wired(rounds=rounds, systems=systems)
+        yield Wired(rounds=rounds, systems=systems, engine=engine, processor=server)
+
+
+def processor_server(merchant: str, merchants_dir: Path = MERCHANTS_DIR) -> str:
+    """The merchant's processor server, from its merchant.yaml: processor or stripe."""
+    path = merchants_dir / merchant / "merchant.yaml"
+    if not path.exists():
+        raise RuntimeError(f"No merchant {merchant!r}: {path} doesn't exist")
+    server = str((yaml.safe_load(path.read_text()) or {}).get("processor", "processor"))
+    if server not in ("processor", "stripe"):
+        raise RuntimeError(f"{path}: processor is {server!r}; it must be processor or stripe")
+    return server
 
 
 async def _tools(

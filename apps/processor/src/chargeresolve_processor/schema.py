@@ -74,3 +74,14 @@ planted = Table(
     Column("rule", JSONB, nullable=False),
     Column("facts", JSONB, nullable=False),
 )
+
+# Orders whose payments are at another processor: the store's orders the seed reserves for
+# the Stripe merchant (larkfield-outdoor-stripe), paid in Stripe's test mode by
+# `make stripe-seed`. The simulated processor has no charge for them and plants nothing on
+# them; never returned by its API or its MCP tools.
+reserved_orders = Table(
+    "reserved_orders",
+    metadata,
+    Column("order_id", String, primary_key=True),
+    Column("merchant", String, nullable=False),
+)

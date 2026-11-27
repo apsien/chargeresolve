@@ -1,7 +1,7 @@
-"""Forgets the merchant's runs, their decisions, and their checkpoints, for a fresh seed:
-the seed replaces the processor's disputes, so runs recorded against the old ones no longer
-apply (`make seed` runs this after seeding). Kept for a merchant whose systems aren't
-simulated.
+"""Forgets the merchant's runs, their decisions, their checkpoints, and the disputes polling
+recorded (with its cursor), for a fresh seed: the seed replaces the processor's disputes, so
+what was recorded against the old ones no longer applies (`make seed` runs this after
+seeding). Kept for a merchant whose systems aren't simulated.
 
 python -m chargeresolve_agents.reset
 """
@@ -15,12 +15,12 @@ from sqlalchemy import delete, make_url, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from chargeresolve_agents.settings import Settings
-from chargeresolve_db.models import Decision, DisputeRun
+from chargeresolve_db.models import Decision, Dispute, DisputeRun, PollCursor
 
 
 async def reset(settings: Settings) -> int:
-    """Deletes the merchant's runs, their decisions, and their checkpoint threads; returns
-    how many runs."""
+    """Deletes the merchant's runs, their decisions, their checkpoint threads, its recorded
+    disputes, and its poll cursor; returns how many runs."""
     engine = create_async_engine(settings.database_url)
     url = make_url(settings.database_url).set(drivername="postgresql")
     try:
@@ -41,6 +41,10 @@ async def reset(settings: Settings) -> int:
                 await conn.execute(delete(Decision).where(Decision.thread_id.in_(threads)))
                 await conn.execute(
                     delete(DisputeRun).where(DisputeRun.tenant_id == settings.merchant)
+                )
+                await conn.execute(delete(Dispute).where(Dispute.tenant_id == settings.merchant))
+                await conn.execute(
+                    delete(PollCursor).where(PollCursor.tenant_id == settings.merchant)
                 )
     finally:
         await engine.dispose()
