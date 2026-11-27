@@ -1,0 +1,12 @@
+id: larkfield-outdoor-stripe
+name: Larkfield Outdoor (Stripe test mode)
+# The same store as larkfield-outdoor; its payments are in a Stripe account's test mode, for
+# orders the seed reserves for it (make stripe-seed).
+store: outdoor
+# The processor's MCP server: processor (the simulated one), or stripe (the bridge to
+# Stripe's API, apps/stripe_bridge).
+processor: stripe
+# Which of the merchant's systems are the simulated ones: `make seed` replaces only those.
+simulated:
+  store: true
+  processor: false

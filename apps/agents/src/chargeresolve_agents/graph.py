@@ -55,6 +55,7 @@ from pydantic import BaseModel
 
 from chargeresolve_adapters.mcp import ToolRefused
 from chargeresolve_agents import prompts, rules
+from chargeresolve_agents.labels import labels
 from chargeresolve_agents.tools import ToolCaller, call_tool, langchain_tools, sources
 from chargeresolve_telemetry import TRACER
 
@@ -101,8 +102,9 @@ KIND_WORDS = {
 class Systems:
     """What the graph works with: the store's, the processor's, the carrier's, and the
     support desk's tools, a chat model per gateway route, the evidence agents each reason
-    code always runs, the requirements the rules check per reason code, and the search over
-    the networks' rules (none: the writer goes without them)."""
+    code always runs, the requirements the rules check per reason code, the search over
+    the networks' rules (none: the writer goes without them), and the processor's limit on
+    a response's text, in characters, across its fields (none: no limit)."""
 
     store: ToolCaller
     processor: ToolCaller
@@ -112,6 +114,7 @@ class Systems:
     minimum: Mapping[str, Sequence[str]] = field(default_factory=dict)
     requirements: Mapping[str, Sequence[str]] = field(default_factory=dict)
     rules_search: RulesSearch | None = None
+    text_limit: int | None = None
 
 
 def load_minimum(path: Path) -> dict[str, list[str]]:
@@ -385,7 +388,7 @@ def build(
 
     async def reviewer(state: RoundState) -> RoundState:
         with observe("reviewer", "agent", dispute_id=state["dispute_id"]) as span:
-            review = _checked_in_code(state["draft"], state.get("evidence", []))
+            review = _checked_in_code(state["draft"], state.get("evidence", []), systems.text_limit)
             if review is None:
                 model = systems.model("reviewer").with_structured_output(Review)
                 cited = {s for f in state["draft"].values() for s in f["sources"]}
@@ -441,7 +444,13 @@ def build(
         dispute_id = state["dispute_id"]
         key = idempotency_key(dispute_id, state["round"])
         thread_id = config["configurable"]["thread_id"]
-        arguments = {"dispute_id": dispute_id, "evidence": state["draft"], "idempotency_key": key}
+        cited = {s for f in state["draft"].values() for s in f["sources"]}
+        arguments = {
+            "dispute_id": dispute_id,
+            "evidence": state["draft"],
+            "idempotency_key": key,
+            "sources": labels(cited, state.get("records", {})),
+        }
         with observe("submit", "chain", dispute_id=dispute_id, idempotency_key=key) as span:
             if before_submit is not None:
                 refusal = await before_submit(thread_id, dispute_id, key)
@@ -600,9 +609,17 @@ def edit_warnings(fields: dict[str, Json], evidence: list[Json]) -> list[str]:
     return warnings
 
 
-def _checked_in_code(draft: dict[str, Json], evidence: list[Json]) -> Json | None:
+def text_length(draft: Mapping[str, Json]) -> int:
+    """The response's text, in characters, across its fields, as processors count it."""
+    return sum(len(str(f.get("text", ""))) for f in draft.values())
+
+
+def _checked_in_code(
+    draft: dict[str, Json], evidence: list[Json], text_limit: int | None = None
+) -> Json | None:
     """The review when the draft fails the checks that need no model: a field citing
-    nothing, or a source no evidence item has. None when it passes them."""
+    nothing, a source no evidence item has, or more text than the processor takes. None
+    when it passes them."""
     known = {item["source"] for item in evidence}
     fixes = [
         f"{name}: cite the evidence it rests on"
@@ -617,4 +634,9 @@ def _checked_in_code(draft: dict[str, Json], evidence: list[Json]) -> Json | Non
     ]
     if not draft:
         fixes.append("Fill at least one evidence field")
+    if text_limit is not None and text_length(draft) > text_limit:
+        fixes.append(
+            f"The fields' text is {text_length(draft):,} characters; the processor takes at "
+            f"most {text_limit:,} in all: shorten it"
+        )
     return {"ok": False, "fixes": fixes, "by": "code"} if fixes else None

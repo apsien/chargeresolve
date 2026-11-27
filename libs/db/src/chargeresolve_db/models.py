@@ -151,3 +151,32 @@ class Decision(Base):
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recommendation: Mapped[str | None]
     assessment: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class Dispute(Base):
+    """A dispute found by polling the merchant's processor (`chargeresolve poll`), recorded
+    once, when first seen. The processor stays the source of its status; this is the
+    merchant's list of disputes to answer, the same for every processor."""
+
+    __tablename__ = "disputes"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), primary_key=True)
+    dispute_id: Mapped[str] = mapped_column(String, primary_key=True)
+    processor: Mapped[str]  # the processor's server: processor (simulated) or stripe
+    reason_code: Mapped[str]
+    amount: Mapped[str]  # as the processor shows it: "84.00 USD"
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    evidence_due_by: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = _created_at()
+
+
+class PollCursor(Base):
+    """Where the merchant's last poll got to: the newest dispute's opening time. The next
+    poll reads from that time inclusive and skips the disputes already recorded, so a
+    dispute opened at the same instant isn't missed."""
+
+    __tablename__ = "poll_cursors"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), primary_key=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    polled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

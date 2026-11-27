@@ -1,0 +1,6 @@
+# The model gateway's settings for this merchant (see larkfield-outdoor's gateway.yaml). Its
+# rounds are few: a handful of Stripe test disputes.
+budgets:
+  daily: {soft_usd: 1, hard_usd: 2}
+  monthly: {hard_usd: 10}
+calls_per_minute: 600

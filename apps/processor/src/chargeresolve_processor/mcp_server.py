@@ -1,11 +1,12 @@
-"""The processor's MCP server: a merchant's disputes and charges, and answering a dispute, at
+"""A processor's MCP server: a merchant's disputes and charges, and answering a dispute, at
 /mcp.
 
-Streamable HTTP, stateless. Each tool calls the processor's own REST handlers in-process,
-so its data and refusals are the REST API's. Amounts are shown as "12.34 USD", with the
-days left before a dispute's deadline. A refusal is a tool error whose text is JSON with
-the processor's code: {"code": "already_submitted", "message": "..."}; "unavailable" when
-the processor couldn't answer.
+Streamable HTTP, stateless. The tools are the same for every processor, so the agents and
+the graph don't change with it: each tool asks a Backend, which returns the processor's
+records in one shape (the simulated processor's REST API's; the Stripe bridge maps Stripe's
+to it). Amounts are shown as "12.34 USD", with the days left before a dispute's deadline. A
+refusal is a tool error whose text is JSON with the processor's code: {"code":
+"already_submitted", "message": "..."}; "unavailable" when the processor couldn't answer.
 
 Each merchant has its own bearer token, which also says which merchant the caller is.
 """
@@ -15,7 +16,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 import httpx2
 from mcp.server import MCPServer
@@ -43,9 +44,48 @@ ChargeId = Annotated[
 ]
 
 
+class Refusal(Exception):
+    """The processor refuses, with a code; nothing was changed."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+class Backend(Protocol):
+    """A processor's records for one merchant, in the simulated processor's REST shapes:
+    a dispute {id, status, closed_by, submission, reason_code, reason, amount_cents,
+    charge_id, order_id, created_at, evidence_due_by, decided_at}, a charge {id, order_id,
+    amount_cents, refunded_cents, created_at, card_brand, card_last4, card_fingerprint,
+    address_check, cvc_check, ip_address, other_charges_same_card}. Raises Refusal."""
+
+    async def list_disputes(self, merchant: str, created_since: str | None) -> list[Json]: ...
+
+    async def get_dispute(self, merchant: str, dispute_id: str) -> Json: ...
+
+    async def get_charge(self, merchant: str, charge_id: str) -> Json: ...
+
+    async def submit_evidence(
+        self, merchant: str, dispute_id: str, evidence: Json, key: str, sources: Json
+    ) -> Json: ...
+
+    async def accept_dispute(self, merchant: str, dispute_id: str) -> Json: ...
+
+
+class SourceLabel(BaseModel):
+    label: str = Field(
+        max_length=300,
+        description="What the source is, for a reader: e.g. 'Tracking event 4: 12 Nov, "
+        "delivered, Portland OR'.",
+    )
+    document_url: str | None = Field(
+        default=None, max_length=500, description="A document the source links to, if any."
+    )
+
+
 class SubmissionView(BaseModel):
-    idempotency_key: str
-    submitted_at: str
+    idempotency_key: str | None  # none when submitted outside ChargeResolve
+    submitted_at: str | None
 
 
 class DisputeView(BaseModel):
@@ -59,6 +99,7 @@ class DisputeView(BaseModel):
     charge_id: str
     order_id: str
     opened_on: str
+    opened_at: str  # an ISO date-time
     evidence_due_by: str  # an ISO date-time
     days_left: int | None  # none once closed
     decided_on: str | None
@@ -75,7 +116,7 @@ class ChargeSummary(BaseModel):
     amount: str
     refunded: str
     charged_on: str
-    ip_address: str
+    ip_address: str | None  # none when the processor doesn't record it
     disputed: bool
 
 
@@ -88,59 +129,101 @@ class ChargeView(BaseModel):
     card_brand: str
     card_last4: str
     card_fingerprint: str
-    address_check: str  # pass, fail: the billing address against the card issuer's
-    cvc_check: str  # pass, fail
-    ip_address: str  # where the order was placed from
+    address_check: str  # pass, fail, unavailable, unchecked: the billing address check
+    cvc_check: str  # pass, fail, unavailable, unchecked
+    ip_address: str | None  # where the order was placed from; none when not recorded
     other_charges_same_card: list[ChargeSummary]  # the 25 most recent
 
 
+class RestBackend:
+    """The simulated processor's REST API, called in-process."""
+
+    def __init__(self, rest: ASGIApp):
+        self._client = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=rest), base_url="http://processor"
+        )
+
+    async def list_disputes(self, merchant: str, created_since: str | None) -> list[Json]:
+        params = {"created_since": created_since} if created_since else {}
+        data = await self._call("GET", f"/merchants/{merchant}/disputes", params=params)
+        disputes: list[Json] = data["disputes"]
+        return disputes
+
+    async def get_dispute(self, merchant: str, dispute_id: str) -> Json:
+        return await self._call("GET", f"/merchants/{merchant}/disputes/{dispute_id}")
+
+    async def get_charge(self, merchant: str, charge_id: str) -> Json:
+        return await self._call("GET", f"/merchants/{merchant}/charges/{charge_id}")
+
+    async def submit_evidence(
+        self, merchant: str, dispute_id: str, evidence: Json, key: str, sources: Json
+    ) -> Json:
+        # The simulated processor takes text for every field: the sources' labels are for
+        # processors that render documents.
+        return await self._call(
+            "POST",
+            f"/merchants/{merchant}/disputes/{dispute_id}/evidence",
+            json={"evidence": evidence},
+            headers={"Idempotency-Key": key},
+        )
+
+    async def accept_dispute(self, merchant: str, dispute_id: str) -> Json:
+        return await self._call("POST", f"/merchants/{merchant}/disputes/{dispute_id}/accept")
+
+    async def _call(self, method: str, path: str, **kwargs: Any) -> Json:
+        response = await self._client.request(method, path, **kwargs)
+        if response.status_code in (200, 201):
+            result: Json = response.json()
+            return result
+        if response.status_code == 404:
+            raise Refusal("not_found", response.json().get("detail", "Not found."))
+        if response.status_code == 409:
+            error = response.json()["error"]
+            raise Refusal(error["code"], error["message"])
+        if response.status_code == 422:
+            raise Refusal("invalid_request", "The request isn't valid.")
+        raise Refusal("unavailable", f"The processor couldn't answer ({response.status_code}).")
+
+
 def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
-    """The MCP server as an ASGI app, served at its root. `rest` is the processor's REST app;
-    `tokens` maps each merchant to its bearer token."""
+    """The simulated processor's MCP server. `rest` is its REST app; `tokens` maps each
+    merchant to its bearer token."""
+    return create_processor_mcp_app(RestBackend(rest), tokens, "processor")
+
+
+def create_processor_mcp_app(backend: Backend, tokens: Mapping[str, str], name: str) -> Starlette:
+    """A processor's MCP server as an ASGI app, served at its root, over `backend`."""
     merchants = {token: merchant for merchant, token in tokens.items()}
-    client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=rest), base_url="http://processor"
-    )
-    server = MCPServer("processor", instructions="A merchant's card disputes and charges.")
+    server = MCPServer(name, instructions="A merchant's card disputes and charges.")
 
     def merchant_of(ctx: Context) -> str:
         # The token was checked before the request got here (BearerToken).
         header = (ctx.headers or {}).get("authorization", "")
         return merchants[header.removeprefix("Bearer ")]
 
-    async def call(method: str, path: str, **kwargs: Any) -> Json:
-        response = await client.request(method, path, **kwargs)
-        if response.status_code in (200, 201):
-            result: Json = response.json()
-            return result
-        if response.status_code == 404:
-            raise _refused("not_found", response.json().get("detail", "Not found."))
-        if response.status_code == 409:
-            error = response.json()["error"]
-            raise _refused(error["code"], error["message"])
-        if response.status_code == 422:
-            raise _refused("invalid_request", "The request isn't valid.")
-        raise _refused("unavailable", f"The processor couldn't answer ({response.status_code}).")
+    async def answer(call: Any) -> Any:
+        try:
+            return await call
+        except Refusal as exc:
+            raise ToolError(json.dumps({"code": exc.code, "message": exc.message})) from None
 
     @server.tool(
         description=(
             "The merchant's disputes, oldest first: reason code, amount, status, and the "
-            "deadline for evidence. Only those opened after created_after, when given."
+            "deadline for evidence. Only those opened at or after created_since, when given."
         ),
         annotations=READ,
     )
     async def list_disputes(
         ctx: Context,
-        created_after: Annotated[
+        created_since: Annotated[
             str | None, Field(description="An ISO date-time, e.g. 2026-11-20T00:00:00Z.")
         ] = None,
     ) -> DisputeList:
-        params = {"created_after": created_after} if created_after else {}
-        data = await call("GET", f"/merchants/{merchant_of(ctx)}/disputes", params=params)
+        data = await answer(backend.list_disputes(merchant_of(ctx), created_since))
         now = datetime.now(UTC)
         return DisputeList(
-            checked_on=now.date().isoformat(),
-            disputes=[_dispute_view(d, now) for d in data["disputes"]],
+            checked_on=now.date().isoformat(), disputes=[_dispute_view(d, now) for d in data]
         )
 
     @server.tool(
@@ -152,20 +235,20 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
         annotations=READ,
     )
     async def get_dispute(dispute_id: DisputeId, ctx: Context) -> DisputeView:
-        data = await call("GET", f"/merchants/{merchant_of(ctx)}/disputes/{dispute_id}")
+        data = await answer(backend.get_dispute(merchant_of(ctx), dispute_id))
         return _dispute_view(data, datetime.now(UTC))
 
     @server.tool(
         description=(
             "A charge: amount and refunds, the card's brand, last four digits, and "
             "fingerprint, the billing address and CVC checks, the IP address the order was "
-            "placed from, and the other charges on the same card with their IP addresses and "
-            "whether each was disputed. Never a full card number."
+            "placed from (when the processor records it), and the other charges on the same "
+            "card with whether each was disputed. Never a full card number."
         ),
         annotations=READ,
     )
     async def get_charge(charge_id: ChargeId, ctx: Context) -> ChargeView:
-        data = await call("GET", f"/merchants/{merchant_of(ctx)}/charges/{charge_id}")
+        data = await answer(backend.get_charge(merchant_of(ctx), charge_id))
         return ChargeView(
             charge_id=data["id"],
             order_id=data["order_id"],
@@ -194,9 +277,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
 
     @server.tool(
         description=(
-            "Submits the evidence for a dispute, once; the dispute goes under review, the "
-            "issuer decides it, and it comes back won or lost. Each field is text with the "
-            "sources it rests on. "
+            "Submits the evidence for a dispute, once; the dispute goes under review, and the "
+            "issuer decides it won or lost. Each field is text with the sources it rests on; "
+            "sources gives each cited source's label, for processors that take documents. "
             "Repeating the same key with the same evidence returns the first result; a "
             "different key or different evidence is refused."
         ),
@@ -209,12 +292,20 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
             str, Field(description="A key for this submission, e.g. dp_0001:round-1.")
         ],
         ctx: Context,
+        sources: Annotated[
+            dict[str, SourceLabel] | None,
+            Field(description="Each cited source id's label, e.g. {'tracking:LO-1-F1:4': ...}."),
+        ] = None,
     ) -> DisputeView:
-        data = await call(
-            "POST",
-            f"/merchants/{merchant_of(ctx)}/disputes/{dispute_id}/evidence",
-            json={"evidence": evidence.model_dump(exclude_none=True)},
-            headers={"Idempotency-Key": idempotency_key},
+        labels = {k: v.model_dump() for k, v in (sources or {}).items()}
+        data = await answer(
+            backend.submit_evidence(
+                merchant_of(ctx),
+                dispute_id,
+                evidence.model_dump(exclude_none=True),
+                idempotency_key,
+                labels,
+            )
         )
         return _dispute_view(data, datetime.now(UTC))
 
@@ -225,7 +316,7 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
         annotations=ANSWER,
     )
     async def accept_dispute(dispute_id: DisputeId, ctx: Context) -> DisputeView:
-        data = await call("POST", f"/merchants/{merchant_of(ctx)}/disputes/{dispute_id}/accept")
+        data = await answer(backend.accept_dispute(merchant_of(ctx), dispute_id))
         return _dispute_view(data, datetime.now(UTC))
 
     app = server.streamable_http_app(
@@ -257,10 +348,6 @@ class BearerToken:
         await self.app(scope, receive, send)
 
 
-def _refused(code: str, message: str) -> ToolError:
-    return ToolError(json.dumps({"code": code, "message": message}))
-
-
 def _dispute_view(data: Json, now: datetime) -> DisputeView:
     due = datetime.fromisoformat(data["evidence_due_by"])
     open_ = data["status"] == "needs_response"
@@ -276,6 +363,7 @@ def _dispute_view(data: Json, now: datetime) -> DisputeView:
         charge_id=data["charge_id"],
         order_id=data["order_id"],
         opened_on=data["created_at"][:10],
+        opened_at=data["created_at"],
         evidence_due_by=data["evidence_due_by"],
         days_left=max((due - now).days, 0) if open_ else None,
         decided_on=data["decided_at"][:10] if data["decided_at"] else None,

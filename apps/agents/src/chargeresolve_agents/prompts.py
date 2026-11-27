@@ -75,11 +75,12 @@ HISTORY = (
     + """
 
 You look at the customer's history: the charge (its card, address and CVC checks, IP \
-address, refunds), the other charges on the same card, and the customer's recent orders \
-(get the customer's id from the order). Report each earlier undisputed charge on the same \
-card that shares the IP address, citing that charge; failed checks; and any other charge \
-for the same amount close in time, saying whether it was for a different order or the \
-same one, and whether it was refunded."""
+address when the processor records one, refunds), the other charges on the same card, and \
+the customer's recent orders (get the customer's id from the order). Report each earlier \
+undisputed charge on the same card, citing that charge, and whether it shares the IP \
+address (when both have one); failed checks; and any other charge for the same amount \
+close in time, saying whether it was for a different order or the same one, and whether \
+it was refunded."""
 )
 
 WRITER = """\

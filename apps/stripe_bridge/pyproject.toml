@@ -1,0 +1,30 @@
+[project]
+name = "chargeresolve-stripe"
+version = "0.1.0"
+description = "Stripe's test mode behind the processor's MCP tools: disputes, charges, and evidence as PDFs"
+requires-python = ">=3.12"
+dependencies = [
+    "chargeresolve-processor",
+    "chargeresolve-store",
+    "chargeresolve-telemetry",
+    "fastapi",
+    "fpdf2==2.9.0",
+    "mcp>=2.3.0",
+    "psycopg[binary]",
+    "pydantic-settings",
+    "sqlalchemy",
+    "stripe==17.0.0",
+    "uvicorn[standard]",
+]
+
+[tool.uv.sources]
+chargeresolve-processor = { workspace = true }
+chargeresolve-store = { workspace = true }
+chargeresolve-telemetry = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chargeresolve_stripe"]

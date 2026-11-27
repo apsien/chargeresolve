@@ -91,6 +91,7 @@ class Rounds:
         version: str | None = None,
     ):
         self._engine, self._processor, self._tenant_id = engine, systems.processor, tenant_id
+        self._text_limit = systems.text_limit
         self._graph = graph.build(systems, checkpointer, self._before_submit)
         self._version = version or run_version()
 
@@ -249,6 +250,13 @@ class Rounds:
                 warnings = graph.edit_warnings(fields, state.get("evidence", []))
                 merged = {**draft, **fields}
                 final = {k: f for k, f in merged.items() if str(f.get("text", "")).strip()}
+            limit = self._text_limit
+            if final is not None and limit is not None and graph.text_length(final) > limit:
+                raise RoundRefused(
+                    "too_long",
+                    f"{run.dispute_id}: the fields' text is {graph.text_length(final):,} "
+                    f"characters; the processor takes at most {limit:,}: edit to shorten it",
+                )
             calls = action in CALLS_PROCESSOR
             await conn.execute(
                 insert(Decision).values(

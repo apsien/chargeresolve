@@ -123,3 +123,30 @@ def test_disputed_charges_show_their_refunds(seeded: tuple[Dataset, Seeded]) -> 
         assert charges[dispute["charge_id"]]["refunded_cents"] == refunded
         if planted["scenario"] in ("credit_already_given", "refunded_before_dispute"):
             assert refunded == dispute["amount_cents"]
+
+
+def test_orders_reserved_for_the_stripe_merchant_are_left_alone(
+    seeded: tuple[Dataset, Seeded],
+) -> None:
+    _, s = seeded
+    reserved = set(s.reserved)
+
+    assert len(reserved) == 6
+    assert not reserved & {c["order_id"] for c in s.charges}
+    assert not reserved & {d["order_id"] for d in s.disputes}
+    assert not any(o in f["source"] for o in reserved for p in s.planted for f in p["facts"])
+
+
+def test_reserving_orders_changes_nothing_else_in_the_seed(
+    seeded: tuple[Dataset, Seeded], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, with_reserved = seeded
+    monkeypatch.setattr("chargeresolve_processor.seed.RESERVED", 0)
+
+    _, without = _seed()
+
+    assert without.reserved == []
+    assert without.disputes == with_reserved.disputes
+    assert without.planted == with_reserved.planted
+    reserved = set(with_reserved.reserved)
+    assert [c for c in without.charges if c["order_id"] not in reserved] == with_reserved.charges

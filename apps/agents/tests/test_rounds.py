@@ -5,7 +5,7 @@ is called, deadlines, settling unfinished runs, and fight or accept. The runs ar
 in a throwaway database."""
 
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -66,11 +66,13 @@ class World:
     store: object
 
 
-def _world(engine: AsyncEngine, script: Script | None = None) -> World:
+def _world(
+    engine: AsyncEngine, script: Script | None = None, text_limit: int | None = None
+) -> World:
     script = script or Script()
     processor = Processor()
     store_ = store()
-    systems = script.systems(store_, processor.server)
+    systems = replace(script.systems(store_, processor.server), text_limit=text_limit)
     rounds = Rounds(engine, systems, InMemorySaver(), MERCHANT, version="abc1234")
     return World(rounds, script, processor, store_)
 
@@ -597,3 +599,37 @@ async def test_a_failed_search_leaves_the_writer_without_the_rules(engine: Async
     view = await w.rounds.start_round(DISPUTE_ID)
 
     assert view.state["passages"] == [] and view.state["draft"]
+
+
+async def test_the_submission_labels_each_cited_source(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    [sent] = w.processor.server.called("submit_evidence")
+    cited = {s for f in view.state["draft"].values() for s in f["sources"]}
+    assert set(sent["sources"]) == cited
+    assert sent["sources"][TRACKING]["label"].startswith("Tracking event ")
+
+
+async def test_more_text_than_the_processor_takes_goes_back_to_the_writer_then_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine, text_limit=10)
+
+    view = await w.rounds.start_round(DISPUTE_ID)
+    with pytest.raises(RoundRefused) as refused:
+        await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+    short = {name: {**f, "text": ""} for name, f in view.state["draft"].items()}
+    short["shipping_tracking_number"] = {"text": "1Z999", "sources": [TRACKING]}
+    decided = await w.rounds.resume_round(view.thread_id, "edit", short, by="sam")
+
+    assert w.script.calls["writer"] == 3
+    assert view.state["review"]["by"] == "code"
+    assert "the processor takes at most 10 in all" in view.state["review"]["fixes"][-1]
+    assert refused.value.code == "too_long"
+    assert decided.status == "submitted"
+    assert w.processor.submissions[KEY] == {
+        "shipping_tracking_number": short["shipping_tracking_number"]
+    }
