@@ -1,4 +1,7 @@
 # The evidence agents always run for each reason code, whatever the supervisor chooses: it
 # may add agents, but not remove these. Every agent a code's evidence depends on is here.
-product_not_received: [shipping, order]
-credit_not_processed: [order, history]
+product_not_received: [shipping, order, conversations]
+credit_not_processed: [order, history, conversations]
+product_unacceptable: [order, shipping, conversations]
+fraudulent: [history, shipping]
+duplicate: [history, order]

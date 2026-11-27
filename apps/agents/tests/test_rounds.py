@@ -75,15 +75,18 @@ def _world(engine: AsyncEngine, script: Script | None = None) -> World:
     return World(rounds, script, processor, store_)
 
 
-async def test_a_round_runs_to_approval_with_evidence_from_three_agents_at_once(
+async def test_a_round_runs_to_approval_with_evidence_from_four_agents_at_once(
     engine: AsyncEngine,
 ) -> None:
-    w = _world(engine)  # the script's barrier fails unless the three agents run together
+    w = _world(engine)  # the script's barrier fails unless the four agents run together
 
     view = await w.rounds.start_round(DISPUTE_ID)
 
     assert (view.thread_id, view.status) == (RUN_1, "awaiting_approval")
-    assert sorted(i["agent"] for i in view.state["evidence"]) == ["history", "order", "shipping"]
+    agents = sorted({i["agent"] for i in view.state["evidence"]})
+    assert agents == ["conversations", "history", "order", "shipping"]
+    sources = {i["source"] for i in view.state["evidence"]}
+    assert {f"pod:{ORDER_ID}-F1", "message:cv_00042:1"} <= sources  # carrier and support
     assert view.state["draft"]["shipping_tracking_number"]["sources"] == [TRACKING]
     assert view.state["review"] == {"ok": True, "fixes": [], "by": "model"}
     assert w.processor.submissions == {}

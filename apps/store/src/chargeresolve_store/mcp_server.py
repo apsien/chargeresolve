@@ -1,4 +1,5 @@
-"""The store's MCP server: the read-only order tools an AI agent may use, at /mcp.
+"""The store's MCP server: the read-only order, product, and policy tools an AI agent may
+use, at /mcp.
 
 Streamable HTTP, stateless, so any of the store's tasks can answer any request. Each tool
 calls the store's own REST handlers in-process, so its data, refusals, and injected faults
@@ -49,7 +50,9 @@ class Item(BaseModel):
 
 
 class ShipmentSummary(BaseModel):
+    shipment_id: str
     carrier: str
+    tracking_number: str
     status: str
     items: list[str]
     shipped_at: str | None
@@ -75,6 +78,12 @@ class ReturnSummary(BaseModel):
     received_on: str | None
 
 
+class AcceptedPolicy(BaseModel):
+    policy_id: str  # the policy's name: returns, refunds, shipping
+    version: str
+    accepted_on: str | None
+
+
 class OrderView(BaseModel):
     order_id: str
     customer_id: str
@@ -92,6 +101,24 @@ class OrderView(BaseModel):
     items_not_yet_shipped: list[str]
     refunds: list[RefundSummary]
     returns: list[ReturnSummary]
+    accepted_policies: list[AcceptedPolicy]  # accepted by the customer at checkout
+
+
+class ProductView(BaseModel):
+    sku: str
+    name: str
+    category: str
+    description: str  # as the product page showed it
+    price: str
+    final_sale: bool
+    warranty_months: int
+
+
+class PolicyView(BaseModel):
+    policy_id: str  # the policy's name
+    version: str
+    effective_from: str
+    text: str
 
 
 class TrackingEvent(BaseModel):
@@ -155,7 +182,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
             result: Json = response.json()
             return result
         if response.status_code == 404:
-            raise _refused("order_not_found", "No such order.")
+            what = response.json().get("detail", "not found")
+            code = "order_not_found" if what == "order not found" else "not_found"
+            raise _refused(code, f"No such {what.removesuffix(' not found')}.")
         if response.status_code == 409:
             error = response.json()["error"]
             raise _refused(error["code"], error["message"])
@@ -165,8 +194,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
 
     @server.tool(
         description=(
-            "An order's status, items, totals, shipments, returns, and refunds, with the date "
-            "it was checked and the days since each delivery. No customer contact details."
+            "An order's status, items, totals, shipments (carrier and tracking number), returns, "
+            "refunds, and the policies the customer accepted at checkout, with the date it was "
+            "checked and the days since each delivery. No customer contact details."
         ),
         annotations=READ,
     )
@@ -184,6 +214,48 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
     async def get_shipment_tracking(order_id: OrderId, ctx: Context) -> TrackingView:
         order = await call("GET", f"/stores/{store_of(ctx)}/orders/{order_id}")
         return _tracking_view(order, datetime.now(UTC))
+
+    @server.tool(
+        description=(
+            "A product as the store's product page described it: name, category, "
+            "description, price, whether it was final sale, and its warranty."
+        ),
+        annotations=READ,
+    )
+    async def get_product(
+        sku: Annotated[str, Field(description="The product's SKU, e.g. LO-TNT-0101.")],
+        ctx: Context,
+    ) -> ProductView:
+        data = await call("GET", f"/stores/{store_of(ctx)}/products/{sku}")
+        return ProductView(
+            sku=data["sku"],
+            name=data["name"],
+            category=data["category"],
+            description=data["description"],
+            price=_money(data["price_cents"]),
+            final_sale=data["final_sale"],
+            warranty_months=data["warranty_months"],
+        )
+
+    @server.tool(
+        description=(
+            "One of the store's policies, as customers accept it at checkout: its text, "
+            "version, and the date it took effect. An order shows which versions its "
+            "customer accepted."
+        ),
+        annotations=READ,
+    )
+    async def get_policy(
+        name: Annotated[str, Field(description="The policy: returns, refunds, or shipping.")],
+        ctx: Context,
+    ) -> PolicyView:
+        data = await call("GET", f"/stores/{store_of(ctx)}/policies/{name}")
+        return PolicyView(
+            policy_id=data["name"],
+            version=data["version"],
+            effective_from=data["effective_from"],
+            text=data["text"],
+        )
 
     @server.tool(
         description="A customer's most recent orders: order number, date, status, items, total.",
@@ -271,7 +343,9 @@ def _order_view(order: Json, now: datetime) -> OrderView:
         ships_to=f"{address['city']}, {address['region']}",
         shipments=[
             ShipmentSummary(
+                shipment_id=f["id"],
                 carrier=f["carrier"],
+                tracking_number=f["tracking_number"],
                 status=f["status"],
                 items=_names(order, f["skus"]),
                 shipped_at=_day(f["shipped_at"]),
@@ -302,6 +376,12 @@ def _order_view(order: Json, now: datetime) -> OrderView:
                 received_on=_day(r["received_at"]),
             )
             for r in order["returns"]
+        ],
+        accepted_policies=[
+            AcceptedPolicy(
+                policy_id=p["policy"], version=p["version"], accepted_on=_day(p["accepted_at"])
+            )
+            for p in order["accepted_policies"]
         ],
     )
 

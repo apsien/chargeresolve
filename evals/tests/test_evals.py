@@ -25,18 +25,24 @@ from chargeresolve_store.generator import generate
 TRACKING = "tracking:LO-100123-F1:6"
 
 
-def test_the_cases_are_seeded_disputes_five_per_reason_some_unwinnable() -> None:
+def test_the_cases_are_twenty_seeded_disputes_across_five_codes_seven_unwinnable() -> None:
     now = datetime.now(UTC)
     data = generate("outdoor", seed=42, now=now, customers=500, orders=2000)
     seeded = plant(data, random.Random(42), now)
 
     resolved = [resolve(case, seeded.disputes, seeded.planted) for case in load_cases()]
 
-    assert len({s.dispute_id for s in resolved}) == len(resolved) == 10
+    assert len({s.dispute_id for s in resolved}) == len(resolved) == 20
     reasons = [s.reason_code for s in resolved]
-    assert reasons.count("product_not_received") == reasons.count("credit_not_processed") == 5
-    assert sum(not s.winnable for s in resolved) == 3
-    assert all(any(f["decisive"] for f in s.facts) for s in resolved)
+    assert {code: reasons.count(code) for code in set(reasons)} == {
+        "product_not_received": 5,
+        "credit_not_processed": 4,
+        "product_unacceptable": 4,
+        "fraudulent": 4,
+        "duplicate": 3,
+    }
+    assert sum(not s.winnable for s in resolved) == 7
+    assert all(sum(f["decisive"] for f in s.facts) == 1 for s in resolved)
 
 
 def test_a_fact_is_found_when_evidence_cites_its_exact_source() -> None:
@@ -107,6 +113,7 @@ def test_the_report_sets_the_agents_beside_the_template() -> None:
         "| 1 | dp_1 | yes | tracking:LO-100123-F1:6 (shipping) | won, won | lost, lost |" in report
     )
     assert "about $0.400 a round" in report
+    assert "| product_not_received | 1/1 | 0/1 | 1/1 |" in report
 
 
 def test_a_change_of_one_case_against_the_baseline_is_within_noise() -> None:

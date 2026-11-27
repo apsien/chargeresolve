@@ -1,5 +1,6 @@
-"""Test helpers for the graph: the store's and processor's tools as fakes (with the reviewed
-copies' names and descriptions), and a scripted chat model per route. No model is called."""
+"""Test helpers for the graph: the store's, processor's, carrier's, and support desk's tools as
+fakes (with the reviewed copies' names and descriptions), and a scripted chat model per route.
+No model is called."""
 
 import asyncio
 import json
@@ -23,6 +24,8 @@ Json = dict[str, Any]
 PINS = Path(__file__).parents[3] / "config" / "mcp"
 DISPUTE_ID, ORDER_ID, CHARGE_ID = "dp_0001", "LO-100123", "ch_LO-100123"
 TRACKING = "tracking:LO-100123-F1:6"
+TRACKING_NUMBER = "1ZABC"
+MESSAGE = "message:cv_00042:1"
 
 
 class FakeServer:
@@ -53,9 +56,12 @@ def store() -> FakeServer:
                 "order_id": a["order_id"],
                 "customer_id": "cu_0042",
                 "status": "delivered",
+                "shipments": [{"shipment_id": f"{a['order_id']}-F1", "tracking_number": "1ZABC"}],
                 "refunds": [],
                 "returns": [],
             },
+            "get_product": lambda a: {"sku": a["sku"], "description": "A tent."},
+            "get_policy": lambda a: {"policy_id": a["name"], "text": "Returns within 30 days."},
             "get_shipment_tracking": lambda a: {
                 "order_id": a["order_id"],
                 "shipments": [
@@ -69,6 +75,43 @@ def store() -> FakeServer:
                 ],
             },
             "list_recent_orders": lambda a: {"orders": [{"order_id": "LO-100001"}]},
+        },
+    )
+
+
+def carrier() -> FakeServer:
+    return FakeServer(
+        "carrier",
+        {
+            "get_tracking": lambda a: {
+                "tracking_number": a["tracking_number"],
+                "shipment_id": f"{ORDER_ID}-F1",
+                "events": [{"event_id": f"{ORDER_ID}-F1:6", "status": "delivered"}],
+            },
+            "get_proof_of_delivery": lambda a: {
+                "pod_id": f"{ORDER_ID}-F1",
+                "tracking_number": a["tracking_number"],
+                "signed_by": "J. Rivera",
+            },
+        },
+    )
+
+
+def support() -> FakeServer:
+    return FakeServer(
+        "support",
+        {
+            "list_conversations": lambda a: {
+                "order_id": a["order_id"],
+                "conversations": [{"conversation_id": "cv_00042", "subject": "Order arrived"}],
+            },
+            "get_conversation": lambda a: {
+                "conversation_id": a["conversation_id"],
+                "order_id": ORDER_ID,
+                "messages": [
+                    {"message_id": "cv_00042:1", "sender": "customer", "text": "It arrived."}
+                ],
+            },
         },
     )
 
@@ -144,7 +187,9 @@ class Script:
     """What each route's model answers. Evidence agents call their tools first (all three
     at once, or the barrier times out), then report their findings."""
 
-    agents: list[str] = field(default_factory=lambda: ["order", "shipping", "history"])
+    agents: list[str] = field(
+        default_factory=lambda: ["order", "shipping", "conversations", "history"]
+    )
     draft: list[Json] = field(
         default_factory=lambda: [
             {
@@ -156,13 +201,20 @@ class Script:
         ]
     )
     reviews: list[Json] = field(default_factory=lambda: [{"ok": True, "fixes": []}])
-    parallel: int = 3  # evidence agents expected to run at once
+    parallel: int = 4  # evidence agents expected to run at once
     minimum: dict[str, list[str]] = field(default_factory=dict)  # always run, by reason code
     calls: dict[str, int] = field(default_factory=dict)
     _barrier: asyncio.Barrier | None = None
 
     def systems(self, store_: FakeServer, processor: FakeServer) -> Systems:
-        return Systems(store=store_, processor=processor, model=self.model, minimum=self.minimum)
+        return Systems(
+            store=store_,
+            processor=processor,
+            carrier=carrier(),
+            support=support(),
+            model=self.model,
+            minimum=self.minimum,
+        )
 
     def model(self, route: str) -> "ScriptedModel":
         return ScriptedModel(script=self, route=route)
@@ -191,17 +243,32 @@ class Script:
 MARKERS = {
     "order": "You look at the order:",
     "shipping": "You look at the order's shipping",
+    "conversations": "You look at what the customer and the store's support staff",
     "history": "You look at the customer's history",
 }
 TOOL_CALLS = {
     "order": [{"name": "get_order", "args": {"order_id": ORDER_ID}, "id": "o1"}],
-    "shipping": [{"name": "get_shipment_tracking", "args": {"order_id": ORDER_ID}, "id": "s1"}],
+    "shipping": [
+        {"name": "get_tracking", "args": {"tracking_number": TRACKING_NUMBER}, "id": "s1"},
+        {"name": "get_proof_of_delivery", "args": {"tracking_number": TRACKING_NUMBER}, "id": "s2"},
+    ],
+    "conversations": [
+        {"name": "get_conversation", "args": {"conversation_id": "cv_00042"}, "id": "c1"}
+    ],
     "history": [{"name": "get_charge", "args": {"charge_id": CHARGE_ID}, "id": "h1"}],
 }
 FINDINGS = {
     "order": [{"source": f"order:{ORDER_ID}", "finding": "Order delivered.", "tool": "get_order"}],
     "shipping": [
-        {"source": TRACKING, "finding": "Delivered to Denver.", "tool": "get_shipment_tracking"}
+        {"source": TRACKING, "finding": "Delivered to Denver.", "tool": "get_tracking"},
+        {
+            "source": f"pod:{ORDER_ID}-F1",
+            "finding": "Signed for by J. Rivera.",
+            "tool": "get_proof_of_delivery",
+        },
+    ],
+    "conversations": [
+        {"source": MESSAGE, "finding": "The customer said it arrived.", "tool": "get_conversation"}
     ],
     "history": [
         {"source": "charge:ch_LO-100001", "finding": "Earlier charge.", "tool": "get_charge"},

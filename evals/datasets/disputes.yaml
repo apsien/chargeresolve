@@ -2,17 +2,33 @@
 # fixed, so it is the same dispute every run; its facts, and whether any evidence can win
 # it, come from the seed (the processor's planted table), never from the agents.
 #
-# product_not_received: delivered and refunded_before_dispute can be won; delivered_elsewhere
-# and not_delivered can't. credit_not_processed: credit_already_given and
-# return_not_received can be won; return_received can't.
+# 20 cases, 13 winnable and 7 unwinnable, covering every unwinnable scenario:
+# - product_not_received: delivered, delivered_signed, and refunded_before_dispute can be
+#   won; delivered_elsewhere and not_delivered can't.
+# - credit_not_processed: credit_already_given and return_not_received can be won;
+#   return_received can't.
+# - product_unacceptable: said_it_was_fine and no_complaint_no_return can be won;
+#   reported_damaged can't.
+# - fraudulent: same_card_history can be won; checks_failed_elsewhere can't.
+# - duplicate: two_orders can be won; charged_twice can't.
 cases:
   - { id: pnr-delivered-1, scenario: delivered, nth: 1 }
-  - { id: pnr-delivered-2, scenario: delivered, nth: 2 }
+  - { id: pnr-signed-1, scenario: delivered_signed, nth: 1 }
   - { id: pnr-refunded-1, scenario: refunded_before_dispute, nth: 1 }
   - { id: pnr-elsewhere-1, scenario: delivered_elsewhere, nth: 1 }
   - { id: pnr-not-delivered-1, scenario: not_delivered, nth: 1 }
   - { id: cnp-credited-1, scenario: credit_already_given, nth: 1 }
-  - { id: cnp-credited-2, scenario: credit_already_given, nth: 2 }
   - { id: cnp-not-returned-1, scenario: return_not_received, nth: 1 }
   - { id: cnp-not-returned-2, scenario: return_not_received, nth: 2 }
   - { id: cnp-returned-1, scenario: return_received, nth: 1 }
+  - { id: pu-fine-1, scenario: said_it_was_fine, nth: 1 }
+  - { id: pu-fine-2, scenario: said_it_was_fine, nth: 2 }
+  - { id: pu-no-complaint-1, scenario: no_complaint_no_return, nth: 1 }
+  - { id: pu-damaged-1, scenario: reported_damaged, nth: 1 }
+  - { id: fr-history-1, scenario: same_card_history, nth: 1 }
+  - { id: fr-history-2, scenario: same_card_history, nth: 2 }
+  - { id: fr-checks-failed-1, scenario: checks_failed_elsewhere, nth: 1 }
+  - { id: fr-checks-failed-2, scenario: checks_failed_elsewhere, nth: 2 }
+  - { id: dup-two-orders-1, scenario: two_orders, nth: 1 }
+  - { id: dup-two-orders-2, scenario: two_orders, nth: 2 }
+  - { id: dup-charged-twice-1, scenario: charged_twice, nth: 1 }

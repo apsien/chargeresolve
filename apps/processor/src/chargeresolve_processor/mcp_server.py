@@ -75,6 +75,7 @@ class ChargeSummary(BaseModel):
     amount: str
     refunded: str
     charged_on: str
+    ip_address: str
     disputed: bool
 
 
@@ -89,7 +90,8 @@ class ChargeView(BaseModel):
     card_fingerprint: str
     address_check: str  # pass, fail: the billing address against the card issuer's
     cvc_check: str  # pass, fail
-    other_charges_same_card: list[ChargeSummary]
+    ip_address: str  # where the order was placed from
+    other_charges_same_card: list[ChargeSummary]  # the 25 most recent
 
 
 def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
@@ -156,8 +158,9 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
     @server.tool(
         description=(
             "A charge: amount and refunds, the card's brand, last four digits, and "
-            "fingerprint, the billing address and CVC checks, and the other charges on the "
-            "same card with whether each was disputed. Never a full card number."
+            "fingerprint, the billing address and CVC checks, the IP address the order was "
+            "placed from, and the other charges on the same card with their IP addresses and "
+            "whether each was disputed. Never a full card number."
         ),
         annotations=READ,
     )
@@ -174,6 +177,7 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
             card_fingerprint=data["card_fingerprint"],
             address_check=data["address_check"],
             cvc_check=data["cvc_check"],
+            ip_address=data["ip_address"],
             other_charges_same_card=[
                 ChargeSummary(
                     charge_id=o["id"],
@@ -181,6 +185,7 @@ def create_mcp_app(rest: ASGIApp, tokens: Mapping[str, str]) -> Starlette:
                     amount=_money(o["amount_cents"]),
                     refunded=_money(o["refunded_cents"]),
                     charged_on=o["created_at"][:10],
+                    ip_address=o["ip_address"],
                     disputed=o["disputed"],
                 )
                 for o in data["other_charges_same_card"]

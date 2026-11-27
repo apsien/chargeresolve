@@ -43,6 +43,9 @@ def test_a_dispute_per_scenario_count(seeded: tuple[Dataset, Seeded]) -> None:
     assert {d["reason_code"] for d in s.disputes} == {
         "product_not_received",
         "credit_not_processed",
+        "product_unacceptable",
+        "fraudulent",
+        "duplicate",
     }
 
 
@@ -54,14 +57,46 @@ def test_each_fact_names_a_source_in_the_data(seeded: tuple[Dataset, Seeded]) ->
         | {f"return:{r['id']}" for r in data.returns}
         | {f"charge:{c['id']}" for c in s.charges}
         | {f"tracking:{e['fulfillment_id']}:{e['seq']}" for e in data.tracking_events}
+        | {f"pod:{shipment_id}" for shipment_id in s.signed}
+        | {f"message:{m['conversation_id']}:{m['seq']}" for m in s.support.messages}
     )
+    shipments = {f["id"] for f in data.fulfillments if f["delivered_at"]}
 
     for planted in s.planted:
         assert planted["facts"], planted["dispute_id"]
         for fact in planted["facts"]:
             assert fact["source"] in known, (planted["dispute_id"], fact)
-        decisive = [f["source"] for f in planted["facts"] if f["decisive"]]
-        assert set(planted["rule"]["any_of_sources"]) <= set(decisive)
+        decisive = {f["source"] for f in planted["facts"] if f["decisive"]}
+        assert len(decisive) == 1, planted["dispute_id"]  # one deciding fact per dispute
+        rule_sources = set(planted["rule"]["any_of_sources"])
+        if planted["rule"]["winnable"]:
+            assert decisive <= rule_sources, planted["dispute_id"]  # citing it can win
+        # A rule may also accept a delivery's proof, which the carrier gives for some.
+        others = {x for x in rule_sources - known if x.startswith("pod:")}
+        assert {x.removeprefix("pod:") for x in others} <= shipments
+
+
+def test_the_new_codes_plant_their_facts_in_the_other_systems(
+    seeded: tuple[Dataset, Seeded],
+) -> None:
+    data, s = seeded
+    scenario = {p["dispute_id"]: p["scenario"] for p in s.planted}
+    by_scenario = {name: [p for p in s.planted if p["scenario"] == name] for name in SCENARIOS}
+
+    [signed] = by_scenario["delivered_signed"]
+    assert signed["rule"]["value"] in s.signed.values()  # the signer's name must be given
+    talked = {c["order_id"] for c in s.support.conversations}
+    for name in ("said_it_was_fine", "reported_damaged"):
+        for p in by_scenario[name]:
+            order_id = next(d["order_id"] for d in s.disputes if d["id"] == p["dispute_id"])
+            assert order_id in talked
+    for p in by_scenario["same_card_history"]:
+        assert p["rule"]["min_sources"] == 2
+    [twice] = by_scenario["charged_twice"]
+    dispute = next(d for d in s.disputes if d["id"] == twice["dispute_id"])
+    assert dispute["charge_id"].endswith("-2")
+    assert scenario[dispute["id"]] == "charged_twice"
+    assert len({o["id"] for o in data.orders}) == len(data.orders)
 
 
 def test_delivered_elsewhere_shows_another_city(seeded: tuple[Dataset, Seeded]) -> None:

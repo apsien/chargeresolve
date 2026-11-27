@@ -24,9 +24,11 @@ def load(engine: Engine, datasets: list[Dataset]) -> None:
     schema.metadata.create_all(engine)
     tables = (
         "products",
+        "policies",
         "customers",
         "orders",
         "order_lines",
+        "order_policies",
         "fulfillments",
         "tracking_events",
         "refunds",

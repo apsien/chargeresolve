@@ -3,7 +3,8 @@ LangChain tool, called through the MCP client, so its reviewed copy, schema chec
 and metrics apply to every call an agent makes.
 
 Every tool result is also read for the ids the evidence may cite (`sources`): an order,
-a tracking event, a refund, a return, a charge. An evidence item counts only if its source
+a tracking event, a proof of delivery, a refund, a return, a charge, a support message, a
+product, a policy. An evidence item counts only if its source
 came back from a tool the agent called; that check is code, not the model.
 """
 
@@ -25,6 +26,10 @@ SOURCE_KEYS = {
     "refund_id": "refund",
     "return_id": "return",
     "charge_id": "charge",
+    "pod_id": "pod",
+    "message_id": "message",
+    "sku": "product",
+    "policy_id": "policy",
 }
 # Arguments that are ids, so they may go on a tool's span.
 ID_ARGUMENTS = ("order_id", "charge_id", "dispute_id", "customer_id")

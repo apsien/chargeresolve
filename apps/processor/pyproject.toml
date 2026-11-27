@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "The simulated payment processor: charges, disputes, evidence, a simple issuer, and its MCP server"
 requires-python = ">=3.12"
 dependencies = [
+    "chargeresolve-carrier",
     "chargeresolve-store",
+    "chargeresolve-support",
     "chargeresolve-telemetry",
     "fastapi",
     "httpx2",
@@ -17,6 +19,8 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+chargeresolve-carrier = { workspace = true }
+chargeresolve-support = { workspace = true }
 chargeresolve-store = { workspace = true }
 chargeresolve-telemetry = { workspace = true }
 

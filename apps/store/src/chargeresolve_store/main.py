@@ -122,11 +122,28 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         return {
             "sku": row["sku"],
             "name": row["name"],
+            "description": row["description"],
             "category": row["category"],
             "price_cents": row["price_cents"],
             "currency": "USD",
             "final_sale": row["final_sale"],
             "warranty_months": row["warranty_months"],
+        }
+
+    @app.get("/stores/{store}/policies/{name}")
+    def get_policy(store: str, name: str) -> Json:
+        query = select(schema.policies).where(
+            schema.policies.c.store == store, schema.policies.c.name == name
+        )
+        with engine.connect() as conn:
+            row = conn.execute(query).mappings().first()
+        if row is None:
+            raise HTTPException(404, "policy not found")
+        return {
+            "name": row["name"],
+            "version": row["version"],
+            "text": row["text"],
+            "effective_from": row["effective_from"].isoformat(),
         }
 
     return app
@@ -215,6 +232,17 @@ def _load_orders(conn: Any, order_ids: list[str]) -> dict[str, Json]:
             }
         )
 
+    accepted: dict[str, list[Json]] = defaultdict(list)
+    op = schema.order_policies
+    policy_query = select(op).where(op.c.order_id.in_(order_ids)).order_by(op.c.policy)
+    for row in conn.execute(policy_query).mappings():
+        accepted[row["order_id"]].append(
+            {
+                "policy": row["policy"],
+                "version": row["version"],
+                "accepted_at": row["accepted_at"].isoformat(),
+            }
+        )
     returns: dict[str, list[Json]] = defaultdict(list)
     for row in conn.execute(select(rt).where(rt.c.order_id.in_(order_ids)).order_by(rt.c.id)):
         returns[row.order_id].append(
@@ -248,6 +276,7 @@ def _load_orders(conn: Any, order_ids: list[str]) -> dict[str, Json]:
             "fulfillments": fulfillments[row["id"]],
             "refunds": refunds[row["id"]],
             "returns": returns[row["id"]],
+            "accepted_policies": accepted[row["id"]],
         }
     return result
 

@@ -7,7 +7,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "An order's status, items, totals, shipments, returns, and refunds, with the date it was checked and the days since each delivery. No customer contact details.",
+      "description": "An order's status, items, totals, shipments (carrier and tracking number), returns, refunds, and the policies the customer accepted at checkout, with the date it was checked and the days since each delivery. No customer contact details.",
       "inputSchema": {
         "properties": {
           "order_id": {
@@ -25,6 +25,36 @@
       "name": "get_order",
       "outputSchema": {
         "$defs": {
+          "AcceptedPolicy": {
+            "properties": {
+              "accepted_on": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Accepted On"
+              },
+              "policy_id": {
+                "title": "Policy Id",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "string"
+              }
+            },
+            "required": [
+              "policy_id",
+              "version",
+              "accepted_on"
+            ],
+            "title": "AcceptedPolicy",
+            "type": "object"
+          },
           "Item": {
             "properties": {
               "final_sale": {
@@ -199,6 +229,10 @@
                 "title": "Items",
                 "type": "array"
               },
+              "shipment_id": {
+                "title": "Shipment Id",
+                "type": "string"
+              },
               "shipped_at": {
                 "anyOf": [
                   {
@@ -213,10 +247,16 @@
               "status": {
                 "title": "Status",
                 "type": "string"
+              },
+              "tracking_number": {
+                "title": "Tracking Number",
+                "type": "string"
               }
             },
             "required": [
+              "shipment_id",
               "carrier",
+              "tracking_number",
               "status",
               "items",
               "shipped_at",
@@ -229,6 +269,13 @@
           }
         },
         "properties": {
+          "accepted_policies": {
+            "items": {
+              "$ref": "#/$defs/AcceptedPolicy"
+            },
+            "title": "Accepted Policies",
+            "type": "array"
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -339,9 +386,125 @@
           "shipments",
           "items_not_yet_shipped",
           "refunds",
-          "returns"
+          "returns",
+          "accepted_policies"
         ],
         "title": "OrderView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "One of the store's policies, as customers accept it at checkout: its text, version, and the date it took effect. An order shows which versions its customer accepted.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "description": "The policy: returns, refunds, or shipping.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "get_policyArguments",
+        "type": "object"
+      },
+      "name": "get_policy",
+      "outputSchema": {
+        "properties": {
+          "effective_from": {
+            "title": "Effective From",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_id",
+          "version",
+          "effective_from",
+          "text"
+        ],
+        "title": "PolicyView",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A product as the store's product page described it: name, category, description, price, whether it was final sale, and its warranty.",
+      "inputSchema": {
+        "properties": {
+          "sku": {
+            "description": "The product's SKU, e.g. LO-TNT-0101.",
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sku"
+        ],
+        "title": "get_productArguments",
+        "type": "object"
+      },
+      "name": "get_product",
+      "outputSchema": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "final_sale": {
+            "title": "Final Sale",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "warranty_months": {
+            "title": "Warranty Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sku",
+          "name",
+          "category",
+          "description",
+          "price",
+          "final_sale",
+          "warranty_months"
+        ],
+        "title": "ProductView",
         "type": "object"
       }
     },

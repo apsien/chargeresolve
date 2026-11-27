@@ -109,7 +109,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                         c.c.id != charge_id,
                     )
                     .order_by(c.c.created_at.desc())
-                    .limit(10)
+                    .limit(25)
                 )
                 .mappings()
                 .all()
@@ -288,6 +288,7 @@ def _charge(row: Any) -> Json:
         "card_fingerprint": row["card_fingerprint"],
         "address_check": row["address_check"],
         "cvc_check": row["cvc_check"],
+        "ip_address": row["ip_address"],
         "created_at": row["created_at"].isoformat(),
     }
 
