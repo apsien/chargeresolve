@@ -51,3 +51,33 @@ def test_restoring_leaves_unknown_placeholders() -> None:
         "a@example.com and [EMAIL_2]"
     )
     assert restore("no values", None) == "no values"
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("Signed for by Jane Rivera at the front door.", "Signed for by [NAME] at the front door."),
+        ("Signed for by J. Rivera.", "Signed for by [NAME]."),
+        ("Hi Jane, it's on its way.", "Hi [NAME], it's on its way."),
+        ("RIVERA signed; Jane  Rivera too.", "[NAME] signed; [NAME] too."),
+        ("Write to jane.rivera@example.com.", "Write to [EMAIL]."),
+    ],
+)
+def test_known_names_are_masked_with_their_forms(text: str, masked: str) -> None:
+    assert mask(text, ["Jane Rivera"]) == masked
+
+
+def test_only_whole_words_capitalized_as_names_are_masked() -> None:
+    names = ["Will Mayfield"]
+
+    assert mask("Will said it will arrive at Mayfields.", names) == (
+        "[NAME] said it will arrive at Mayfields."
+    )
+    assert mask("A signer given as an initial: J. Rivera, J.", ["J. Rivera"]) == (
+        "A signer given as an initial: [NAME], J."
+    )
+
+
+def test_no_names_masks_only_emails_and_phones() -> None:
+    assert mask("Jane Rivera, 415-555-0132", []) == "Jane Rivera, [PHONE]"
+    assert mask("Jane Rivera", ["", "  "]) == "Jane Rivera"

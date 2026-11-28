@@ -47,6 +47,10 @@ UNAVAILABLE = {"unavailable", "interrupted"}
 # The dispute the calls made in this context serve, sent with each call for the gateway's
 # budget per dispute; set by the round around the graph's run.
 DISPUTE: ContextVar[str | None] = ContextVar("dispute", default=None)
+# The names the round's records hold so far (chargeresolve_agents.tools.names), sent with each
+# call for the gateway to mask in what it sends to Langfuse; set by the round, and added to
+# as tool results arrive.
+NAMES: ContextVar[set[str] | None] = ContextVar("names", default=None)
 
 
 class GatewayChatModel(BaseChatModel):
@@ -119,6 +123,8 @@ class GatewayChatModel(BaseChatModel):
         body = {"route": self.route, "tenant_id": self.tenant_id, "request": request}
         if (dispute_id := DISPUTE.get()) is not None:
             body["dispute_id"] = dispute_id
+        if names := NAMES.get():
+            body["mask"] = sorted(names)
         try:
             response = await self.http.post("/v1/generate", json=body)
         except httpx2.HTTPError as exc:

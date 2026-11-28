@@ -41,7 +41,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import ToolRefused
 from chargeresolve_agents import graph
-from chargeresolve_agents.chat_model import DISPUTE
+from chargeresolve_agents.chat_model import DISPUTE, NAMES
+from chargeresolve_agents.tools import names as record_names
 from chargeresolve_db.models import Decision, DisputeRun
 from chargeresolve_pii.personal import mask
 from chargeresolve_policy.facts import Dispute as PolicyDispute
@@ -277,6 +278,7 @@ class Rounds:
                     f"{run.dispute_id}: the draft is written; approve, edit, accept, or drop",
                 )
             assessment: Json = state.get("assessment") or {}
+            known = _known(state)
             final: dict[str, Json] | None = None
             if action == "approve":
                 final = draft
@@ -301,18 +303,18 @@ class Rounds:
                     decided_by=by,
                     decided_at=now,
                     waited_s=int((now - run.status_changed_at).total_seconds()),
-                    reason=mask(reason) if reason else None,
+                    reason=mask(reason, known) if reason else None,
                     fields=final,
-                    draft_fields=_masked(draft) if draft else None,
-                    review=_masked(state.get("review")) if draft else None,
+                    draft_fields=_masked(draft, known) if draft else None,
+                    review=_masked(state.get("review"), known) if draft else None,
                     edited_fields=sorted(fields) if action == "edit" and fields else None,
-                    warnings=_masked(warnings) if action == "edit" else None,
+                    warnings=_masked(warnings, known) if action == "edit" else None,
                     idempotency_key=graph.idempotency_key(run.dispute_id, run.round)
                     if calls
                     else None,
                     answer=None if calls else "none_needed",
                     recommendation=assessment.get("recommendation"),
-                    assessment=_assessed(assessment),
+                    assessment=_assessed(assessment, known),
                 )
             )
             await conn.execute(
@@ -480,6 +482,7 @@ class Rounds:
     async def _expire(self, conn: AsyncConnection, run: Any, now: datetime) -> str:
         state = (await self._graph.aget_state(_config(run.thread_id))).values
         draft = state.get("draft")
+        known = _known(state)
         await conn.execute(
             insert(Decision).values(
                 id=uuid.uuid4(),
@@ -488,11 +491,11 @@ class Rounds:
                 decided_by="deadline",
                 decided_at=now,
                 waited_s=int((now - run.status_changed_at).total_seconds()),
-                draft_fields=_masked(draft) if draft else None,
-                review=_masked(state.get("review")) if draft else None,
+                draft_fields=_masked(draft, known) if draft else None,
+                review=_masked(state.get("review"), known) if draft else None,
                 answer="none_needed",
                 recommendation=(state.get("assessment") or {}).get("recommendation"),
-                assessment=_assessed(state.get("assessment") or {}),
+                assessment=_assessed(state.get("assessment") or {}, known),
             )
         )
         await self._set(run.thread_id, "expired", decided=True, conn=conn)
@@ -612,9 +615,13 @@ class Rounds:
 
     async def _drive(self, start: Any, thread_id: str) -> None:
         """Runs the graph, touching the run after each step so a live run isn't taken for
-        a crashed one. Its model calls name the dispute, for the budget per dispute."""
+        a crashed one. Its model calls name the dispute, for the budget per dispute, and the
+        names the round knows, for Langfuse."""
         dispute_id = thread_id.split(":")[1]  # <merchant>:<dispute_id>:run-<n>
         token = DISPUTE.set(dispute_id)
+        # The names the round's records hold, for Langfuse; its tool calls add to them.
+        known = _known((await self._graph.aget_state(_config(thread_id))).values)
+        names_token = NAMES.set(known)
         try:
             async for _ in self._graph.astream(start, _config(thread_id), stream_mode="updates"):
                 async with self._engine.begin() as conn:
@@ -624,6 +631,7 @@ class Rounds:
                         .values(status_changed_at=datetime.now(UTC))
                     )
         finally:
+            NAMES.reset(names_token)
             DISPUTE.reset(token)
 
     async def _set(
@@ -655,13 +663,13 @@ def _answered_round(dispute: Json) -> bool:
     return bool(dispute.get("submission")) or dispute.get("closed_by") == "merchant"
 
 
-def _assessed(assessment: Json) -> Json | None:
+def _assessed(assessment: Json, known: set[str]) -> Json | None:
     """What a decision records of the recommendation: its reason (masked), sources, and
     whether the rules alone decided."""
     if not assessment:
         return None
     keep = ("reason", "sources", "by", "flagged")
-    masked: Json = _masked({k: assessment[k] for k in keep if k in assessment})
+    masked: Json = _masked({k: assessment[k] for k in keep if k in assessment}, known)
     return masked
 
 
@@ -691,15 +699,20 @@ def _outcome(dispute: Json) -> str | None:
     return status if status in ("won", "lost") else None
 
 
-def _masked(value: Any) -> Any:
-    """Emails and phone numbers masked in every string."""
+def _masked(value: Any, known: set[str]) -> Any:
+    """Emails, phone numbers, and the round's known names masked in every string."""
     if isinstance(value, str):
-        return mask(value)
+        return mask(value, known)
     if isinstance(value, dict):
-        return {k: _masked(v) for k, v in value.items()}
+        return {k: _masked(v, known) for k, v in value.items()}
     if isinstance(value, list):
-        return [_masked(v) for v in value]
+        return [_masked(v, known) for v in value]
     return value
+
+
+def _known(state: Json) -> set[str]:
+    """The names in the round's records: the people a masked column must not name."""
+    return record_names(state.get("records") or {})
 
 
 def _config(thread_id: str) -> Any:

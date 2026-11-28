@@ -99,6 +99,17 @@ def test_the_new_codes_plant_their_facts_in_the_other_systems(
     assert len({o["id"] for o in data.orders}) == len(data.orders)
 
 
+def test_the_support_desk_knows_each_planted_conversations_customer(
+    seeded: tuple[Dataset, Seeded],
+) -> None:
+    data, s = seeded
+    known = {c["id"]: c for c in s.support.customers}
+    names = {c["id"]: (c["first_name"], c["last_name"]) for c in data.customers}
+
+    assert {c["customer_id"] for c in s.support.conversations} == set(known)
+    assert all((c["first_name"], c["last_name"]) == names[i] for i, c in known.items())
+
+
 def test_delivered_elsewhere_shows_another_city(seeded: tuple[Dataset, Seeded]) -> None:
     data, s = seeded
     orders = {o["id"]: o for o in data.orders}

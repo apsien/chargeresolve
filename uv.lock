@@ -682,6 +682,7 @@ name = "chargeresolve-support"
 version = "0.1.0"
 source = { editable = "apps/support" }
 dependencies = [
+    { name = "chargeresolve-pii" },
     { name = "chargeresolve-store" },
     { name = "chargeresolve-telemetry" },
     { name = "fastapi" },
@@ -695,6 +696,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "chargeresolve-pii", editable = "libs/pii" },
     { name = "chargeresolve-store", editable = "apps/store" },
     { name = "chargeresolve-telemetry", editable = "libs/telemetry" },
     { name = "fastapi" },

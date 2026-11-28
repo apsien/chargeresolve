@@ -275,6 +275,54 @@ async def test_a_drop_needs_no_answer_and_keeps_the_reason_masked(engine: AsyncE
     assert row.draft_fields == view.state["draft"]  # what the analyst was shown
 
 
+async def test_the_signers_name_is_sent_to_mask_and_masked_in_the_decision(
+    engine: AsyncEngine,
+) -> None:
+    script = Script()
+    script.draft = [
+        {
+            "field": "shipping_tracking_number",
+            "text": "Signed for by J. Rivera.",
+            "sources": [TRACKING],
+        }
+    ]
+    w = _world(engine, script)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    await w.rounds.resume_round(
+        view.thread_id, "drop", by="sam", reason="Rivera says it was a gift"
+    )
+
+    assert script.known["supervisor"] == [[]]  # before any record
+    assert script.known["writer"] == [["J. Rivera"]]  # after the proof of delivery
+    [row] = await w.rounds.decisions(RUN_1)
+    assert row.draft_fields is not None and row.reason == "[NAME] says it was a gift"
+    assert row.draft_fields["shipping_tracking_number"]["text"] == "Signed for by [NAME]."
+    assert view.state["draft"]["shipping_tracking_number"]["text"] == "Signed for by J. Rivera."
+
+
+async def test_an_approve_sends_the_signers_name_and_masks_only_the_draft_as_shown(
+    engine: AsyncEngine,
+) -> None:
+    script = Script()
+    script.draft = [
+        {
+            "field": "shipping_tracking_number",
+            "text": "Signed for by J. Rivera.",
+            "sources": [TRACKING],
+        }
+    ]
+    w = _world(engine, script)
+    view = await w.rounds.start_round(DISPUTE_ID)
+
+    await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    [row] = await w.rounds.decisions(RUN_1)
+    assert row.fields is not None and row.draft_fields is not None
+    assert row.fields["shipping_tracking_number"]["text"] == "Signed for by J. Rivera."
+    assert row.draft_fields["shipping_tracking_number"]["text"] == "Signed for by [NAME]."
+
+
 async def test_an_edit_is_checked_with_warnings_and_an_empty_field_is_left_out(
     engine: AsyncEngine,
 ) -> None:

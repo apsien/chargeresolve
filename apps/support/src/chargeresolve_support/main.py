@@ -1,4 +1,5 @@
-"""The simulated support desk's API: an order's conversations, and a conversation's messages.
+"""The simulated support desk's API: an order's conversations, and a conversation's messages
+and its customer's name.
 Its MCP server (mcp_server.py) is what ChargeResolve's agents call.
 """
 
@@ -53,9 +54,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     @app.get("/conversations/{conversation_id}")
     def get_conversation(conversation_id: str) -> Json:
-        c, m = schema.conversations, schema.messages
+        c, m, k = schema.conversations, schema.messages, schema.customers
         with engine.connect() as conn:
-            row = conn.execute(select(c).where(c.c.id == conversation_id)).mappings().first()
+            row = (
+                conn.execute(
+                    select(c, k.c.first_name, k.c.last_name)
+                    .join(k, k.c.id == c.c.customer_id)
+                    .where(c.c.id == conversation_id)
+                )
+                .mappings()
+                .first()
+            )
             if row is None:
                 raise HTTPException(404, "conversation not found")
             messages = conn.execute(
@@ -63,6 +72,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             ).mappings()
             return {
                 **_conversation(row),
+                "customer": {"first_name": row["first_name"], "last_name": row["last_name"]},
                 "messages": [
                     {
                         "seq": message["seq"],

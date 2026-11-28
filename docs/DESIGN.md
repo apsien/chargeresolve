@@ -1230,7 +1230,7 @@ Such decisions are recorded in `decisions` as decided by `policy:<rule>`. A subm
 
 ### 10.4 Personal data
 
-- **Masking.** The PII library (`libs/pii`) masks emails, phone numbers, names, and street addresses: in what the gateway sends to Langfuse, in the logs, and in the support conversations the agents read. The graph's spans carry no payloads.
+- **Masking.** The PII library (`libs/pii`) masks emails and phone numbers by pattern, and names it is given, since a pattern can't tell a name from a word: in what the gateway sends to Langfuse, the round's known names (the signers in its records, sent with each model call); in the support conversations the agents read, the conversation's customer. The logs mask emails and phone numbers. No street address reaches the agents: the store's and carrier's tools leave them out. The graph's spans carry no payloads.
 - **Where it rests.** ChargeResolve's own database holds customers' names, addresses, and messages in the checkpoints (every tool result, in `records`) and in `decisions` (the final fields sent, and the draft as shown). When a dispute closes, its checkpoints are deleted. `decisions` keeps what was sent to the processor, as the audit record. The draft as shown, the reviewer's verdict, the recommendation's reason, the edit warnings, and the analyst's reason, which may quote customer text, are kept masked.
 - **Outside Postgres.** Langfuse keeps the masked generations, and the logs are masked; both are kept for a set retention period.
 

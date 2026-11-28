@@ -63,6 +63,7 @@ class CallContext:
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
     dispute_id: str | None = None  # the dispute the call serves, for its budget
+    mask: tuple[str, ...] = ()  # names to mask in what goes to Langfuse
     # The caller's trace context, when it sent one: llm.call is its child, not the HTTP
     # server span's, so in Langfuse each generation sits under the agent that made it.
     parent: Context | None = field(default=None, compare=False)
@@ -523,11 +524,12 @@ class Executor:
 
     def _payload(self, call: _Call, which: Literal["input", "output"], value: Any) -> None:
         """A generate call's request or completion on its span, for Langfuse, masked:
-        prohibited data redacted (it was removed upstream; again here), emails and phone
-        numbers masked. Only when the span is exported."""
+        prohibited data redacted (it was removed upstream; again here), emails, phone
+        numbers, and the caller's names masked. Only when the span is exported."""
         span = self._spans.get(call.call_id)
         if span is not None and span.is_recording():
-            span.set_attribute(f"langfuse.observation.{which}", _masked_json(value))
+            masked = _masked_json(value, call.context.mask)
+            span.set_attribute(f"langfuse.observation.{which}", masked)
 
     def _params(self, route: Route, target: Target, request: dict[str, Any]) -> dict[str, Any]:
         params = {"max_tokens": route.max_tokens, **request}
@@ -613,14 +615,16 @@ class _StreamUsage:
 _REPEATED = frozenset({"system", "tools"})  # the same on every call of a route
 
 
-def _masked_json(value: Any) -> str:
-    """`value` as JSON, masked. A request's system prompt and tools, the same on every call,
-    are masked only the first time (masking whole requests was a tenth of the gateway's
-    CPU); the rest, with the customer's words, every time and never kept."""
+def _masked_json(value: Any, names: tuple[str, ...] = ()) -> str:
+    """`value` as JSON, masked. A request's system prompt and tools, the same on every call
+    and naming no one, are masked only the first time (masking whole requests was a tenth of
+    the gateway's CPU); the rest, with the customer's words and the records, every time, with
+    the caller's names, and never kept."""
     if not isinstance(value, dict):
-        return _masked(_json(value))
+        return _masked(_json(value), names)
     parts = (
-        f"{json.dumps(key)}: {(_masked_once if key in _REPEATED else _masked)(_json(part))}"
+        f"{json.dumps(key)}: "
+        f"{_masked_once(_json(part)) if key in _REPEATED else _masked(_json(part), names)}"
         for key, part in value.items()
     )
     return "{" + ", ".join(parts) + "}"
@@ -630,8 +634,8 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def _masked(text: str) -> str:
-    return mask(redact(text).text)
+def _masked(text: str, names: tuple[str, ...] = ()) -> str:
+    return mask(redact(text).text, names)
 
 
 _masked_once = functools.lru_cache(maxsize=32)(_masked)

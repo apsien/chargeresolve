@@ -2,7 +2,7 @@
 (chargeresolve_processor.seed), with no model: a share of the store's orders get an ordinary
 conversation ("where is my order", "it arrived, thanks", "can I return this"), and the
 disputes' scenarios plant the ones that decide them. Texts hold first names, never emails or
-phone numbers.
+phone numbers. The desk knows the name of each customer who wrote in.
 """
 
 import random
@@ -77,6 +77,7 @@ ORDINARY = ("where_is_my_order", "arrived_thanks", "can_i_return")
 
 @dataclass
 class SupportData:
+    customers: list[Row] = field(default_factory=list)
     conversations: list[Row] = field(default_factory=list)
     messages: list[Row] = field(default_factory=list)
 
@@ -86,6 +87,9 @@ class SupportData:
         conversation_id = f"cv_{len(self.conversations) + 1:05d}"
         subject, lines = TEMPLATES[kind]
         values = _values(order, data)
+        if all(c["id"] != order["customer_id"] for c in self.customers):
+            customer = next(c for c in data.customers if c["id"] == order["customer_id"])
+            self.customers.append({k: customer[k] for k in ("id", "first_name", "last_name")})
         self.conversations.append(
             {
                 "id": conversation_id,
@@ -129,6 +133,8 @@ def load(engine: Engine, support: SupportData) -> None:
     schema.metadata.drop_all(engine)
     schema.metadata.create_all(engine)
     with engine.begin() as conn:
+        if support.customers:
+            conn.execute(schema.customers.insert(), support.customers)
         if support.conversations:
             conn.execute(schema.conversations.insert(), support.conversations)
         if support.messages:
