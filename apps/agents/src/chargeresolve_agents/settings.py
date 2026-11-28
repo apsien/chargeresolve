@@ -21,3 +21,5 @@ class Settings(BaseSettings):
     # agents.yaml: the minimum sets of agents; requirements.yaml: what the rules check;
     # networks/: the networks' rules, for retrieval
     rules_dir: Path = Path("config/rules")
+    # Temporal (make up), for `decide` through the dispute's workflow and `workflow`
+    temporal_address: str = "localhost:7243"

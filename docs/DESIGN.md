@@ -180,14 +180,14 @@ Each box in the diagram is one of these components. The packages are in this rep
 
 ### 2.4 Temporal
 
-**Temporal** runs long workflows durably. A **workflow** is code whose every step Temporal records in its own database, so it can wait for days or weeks, survive crashes and restarts, and retry failed steps. A workflow's steps that touch other systems are **activities**. A workflow can wait on **timers**, and on **signals** sent from outside, such as an analyst's decision. A **schedule** starts a workflow at fixed intervals.
+**Temporal** runs long workflows durably. A **workflow** is code whose every step Temporal records in its own database, so it can wait for days or weeks, survive crashes and restarts, and retry failed steps. A workflow's steps that touch other systems are **activities**. A workflow can wait on **timers**, and on messages sent from outside: an **update**, such as an analyst's decision, is a message whose sender waits for the workflow's answer. A **schedule** starts a workflow at fixed intervals.
 
 **Every dispute is processed through Temporal.** No dispute is handled outside a workflow in operation:
 1. A Temporal schedule runs intake every few minutes. Intake finds each new dispute at the processor and starts a workflow for it (section 6.2).
 2. That workflow runs the dispute from then until it closes: every round, every wait, every retry (section 6.3).
-3. The analyst's decision reaches the dispute through its workflow, as a signal from the console.
+3. The analyst's decision reaches the dispute through its workflow, as an update from the console or the command line.
 
-The command line (`chargeresolve`) calls the same two round functions directly, without a workflow, for development and tests. Run that way, a dispute gets no reminders, deadline timer, or retries.
+The command line (`chargeresolve`) calls the same two round functions directly, without a workflow, for development and tests; only `decide` goes through the dispute's workflow when it has one, so a workflow never waits for a decision already made. A round started from the command line gets no reminders, deadline timer, or retries.
 
 **The worker.** Temporal itself runs none of ChargeResolve's code. It keeps each workflow's history, and hands out the work to be done, as **tasks**, on a named queue (`chargeresolve`). A **worker** is a process that runs that code:
 - **What it is.** One Python process (`apps/worker`), running on a machine like any other service: on the developer's computer locally, or as a container in a deployment. It connects to the Temporal server, and asks the queue for tasks, then runs each one: a workflow's next step, or an activity, such as a round.
@@ -957,7 +957,7 @@ flowchart TD
 1. **Policy first.** If the dispute is below the merchant's minimum amount, its policy accepts it without a person (section 10.3).
 2. **Accept by policy.** The accept is made once (section 4.5), recorded as decided by `policy:<rule>`, and no agent runs.
 3. **A round runs to approval,** as the activity `start_round` (section 6.4). Before it, any unfinished run is settled (section 6.8).
-4. **The workflow waits** for the analyst's decision, which the console sends to it as a Temporal signal. While it waits, timers send reminders before the deadline.
+4. **The workflow waits** for the analyst's decision, which the console or the command line sends to it as a Temporal update, and gets back what became of it. While it waits, timers send reminders before the deadline.
 5. **The decision resumes the round,** as the activity `resume_round` (section 6.6). If the analyst dropped the run, the workflow starts a new run of the same round (back to 3).
 6. **If the deadline passes** before a decision, the run is settled as expired, and the dispute is lost.
 7. **After a submission,** the workflow waits for the issuer, checking the dispute's status at the processor on a timer, for as long as it takes, often weeks.
@@ -1026,7 +1026,7 @@ The choices:
 | **Fight** | On an accept recommendation, or an incomplete round | The graph goes on to the network rules, the writer, and the reviewer, then pauses for approval again |
 | **Drop** | Always, even past the deadline | Nothing is sent. The dispute stays open, and a new run can start |
 
-After the deadline, only drop is accepted. The console sends the choice to the dispute's workflow as a signal, and the workflow resumes the round (section 6.6). The command line, `chargeresolve decide <dispute_id> approve|edit|accept|fight|drop`, calls the same function.
+After the deadline, only drop is accepted. The console, or the command line (`chargeresolve decide <dispute_id> approve|edit|accept|fight|drop`), sends the choice to the dispute's workflow as an update, and the workflow resumes the round (section 6.6); without a workflow, the command line calls the same function directly.
 
 On a drop, or on an accept or fight that goes against the recommendation, the analyst may give a reason in a few words: a field on the console's review page, or `--reason "..."` on the command line. It is optional, and is kept in the `decisions` row (section 5.2).
 
@@ -1252,7 +1252,7 @@ The design keeps an audit trail: for every dispute, a record of what the agents 
 | Each run: when it started and ended, its status, the issuer's decision, and the version of the code it ran | `dispute_runs` (section 5.2) | After the dispute closes |
 | Each model call: the agent, model, tokens, cost, and time | `metering` (section 5.2) | After the dispute closes |
 | Each step of each round: the agents, their tool calls, and the model calls with their masked input and output | Langfuse traces, grouped by dispute (section 8) | For Langfuse's retention period |
-| Each step of the dispute's workflow, including the analyst's decision as a signal, timers, and retries | Temporal's workflow history (section 2.4) | For the Temporal namespace's retention period |
+| Each step of the dispute's workflow, including the analyst's decision as an update, timers, and retries | Temporal's workflow history (section 2.4) | For the Temporal namespace's retention period |
 | What was submitted, with its idempotency key and time, and who closed the dispute | The processor's own records (sections 4.6 and 5.6) | By the processor |
 | The configuration that shaped a decision: the merchant's policy, the reviewed tool copies, the model routes, the minimum sets | Files in the repository, so their history is in git. Each run's `version` names the commit it ran | In git |
 

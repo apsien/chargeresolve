@@ -1,0 +1,385 @@
+"""The workflows in Temporal's time-skipping test environment (no real waiting), with
+activities that answer as scripted and record their calls. The activities' functions are
+tested against the database in apps/agents/tests (test_rounds.py, test_intake.py)."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+from temporalio import activity
+from temporalio.client import Client, WorkflowHandle, WorkflowUpdateFailedError
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from chargeresolve_agents.workflow import (
+    DECIDE,
+    REFUSED,
+    STATE,
+    Decide,
+    DisputeInput,
+    Ran,
+    State,
+    dispute_id,
+)
+from chargeresolve_worker.workflows import SETTLE_WAIT, DisputeWorkflow, IntakeWorkflow
+
+# A hung test (Temporal's test server, a worker that doesn't shut down) fails with a stack
+# dump instead of blocking the run; "thread" stops a hang inside the SDK's native code too.
+pytestmark = [pytest.mark.anyio, pytest.mark.timeout(60, method="thread")]
+
+MERCHANT = "larkfield-outdoor"
+Answer = Ran | str | None | Exception
+
+
+@pytest.fixture(scope="module")
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        yield env
+
+
+def refused(code: str, message: str = "refused") -> ApplicationError:
+    return ApplicationError(message, code, type=REFUSED, non_retryable=True)
+
+
+@dataclass
+class Steps:
+    """Activities by the workflows' names, answering in turn from their lists (an exception
+    is raised); every call is recorded."""
+
+    starts: list[Answer] = field(default_factory=list)
+    resumes: list[Answer] = field(default_factory=list)
+    settles: list[Answer] = field(default_factory=list)
+    checks: list[Answer] = field(default_factory=list)
+    polls: list[list[str]] = field(default_factory=list)
+    calls: list[tuple[Any, ...]] = field(default_factory=list)
+    gate: asyncio.Event | None = None  # start_round waits for it, when given
+
+    def _next(self, answers: list[Answer]) -> Any:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    @activity.defn(name="poll")
+    async def poll(self, merchant: str) -> list[str]:
+        self.calls.append(("poll", merchant))
+        return self.polls.pop(0)
+
+    @activity.defn(name="start_round")
+    async def start_round(self, merchant: str, dispute: str) -> Ran:
+        self.calls.append(("start_round", dispute))
+        if self.gate is not None:
+            await self.gate.wait()
+        result: Ran = self._next(self.starts)
+        return result
+
+    @activity.defn(name="resume_round")
+    async def resume_round(self, merchant: str, thread_id: str, decision: Decide) -> Ran:
+        self.calls.append(("resume_round", thread_id, decision.action, decision.by))
+        result: Ran = self._next(self.resumes)
+        return result
+
+    @activity.defn(name="settle")
+    async def settle(self, merchant: str, dispute: str) -> Ran:
+        self.calls.append(("settle", dispute))
+        result: Ran = self._next(self.settles)
+        return result
+
+    @activity.defn(name="check")
+    async def check(self, merchant: str, dispute: str) -> str | None:
+        self.calls.append(("check", dispute))
+        result: str | None = self._next(self.checks)
+        return result
+
+    def all(self) -> list[Callable[..., Any]]:
+        return [self.poll, self.start_round, self.resume_round, self.settle, self.check]
+
+    def called(self, name: str) -> list[tuple[Any, ...]]:
+        return [call for call in self.calls if call[0] == name]
+
+
+async def deadline(env: WorkflowEnvironment, days: float = 3) -> str:
+    return (await env.get_current_time() + timedelta(days=days)).isoformat()
+
+
+def awaiting(run: int, due: str) -> Ran:
+    return Ran(f"{MERCHANT}:dp_0001:run-{run}", "awaiting_approval", deadline=due)
+
+
+def ran(run: int, status: str, outcome: str | None = None, pending: bool = False) -> Ran:
+    return Ran(f"{MERCHANT}:dp_0001:run-{run}", status, outcome, pending=pending)
+
+
+@dataclass
+class Running:
+    handle: WorkflowHandle[Any, str]
+    client: Client
+
+    async def phase(self, wanted: str) -> State:
+        """Waits until the workflow is in the phase (no time is skipped meanwhile)."""
+        for _ in range(200):
+            state = await self.handle.query(STATE, result_type=State)
+            if state.phase == wanted:
+                return state
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"never {wanted}; last {state}")
+
+    async def decide(self, action: str, by: str = "ana") -> Ran:
+        return await self.handle.execute_update(DECIDE, Decide(action, by), result_type=Ran)
+
+
+async def dispute(env: WorkflowEnvironment, steps: Steps) -> AsyncIterator[Running]:
+    queue = f"test-{uuid.uuid4()}"
+    async with Worker(
+        env.client,
+        task_queue=queue,
+        workflows=[IntakeWorkflow, DisputeWorkflow],
+        activities=steps.all(),
+    ):
+        handle = await env.client.start_workflow(
+            DisputeWorkflow.run,
+            DisputeInput(MERCHANT, "dp_0001"),
+            id=f"dispute-{uuid.uuid4()}",
+            task_queue=queue,
+        )
+        yield Running(handle, env.client)
+
+
+async def test_one_round_to_submission_and_the_issuers_decision(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "submitted")], checks=[None, "won"])
+    async for running in dispute(env, steps):
+        state = await running.phase("awaiting_decision")
+        assert (state.thread_id, state.deadline) == (f"{MERCHANT}:dp_0001:run-1", due)
+        assert (await running.decide("approve")).status == "submitted"
+        result = await running.handle.result()
+    assert result == f"{MERCHANT}:dp_0001:run-1: submitted; the issuer decided: won"
+    assert steps.called("resume_round") == [
+        ("resume_round", f"{MERCHANT}:dp_0001:run-1", "approve", "ana")
+    ]
+    assert len(steps.called("check")) == 2  # checked again a minute later
+
+
+async def test_an_issuer_that_decided_at_once_closes_the_dispute(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "submitted", "lost")])
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        await running.decide("approve")
+        result = await running.handle.result()
+    assert result.endswith("submitted; the issuer decided: lost")
+    assert steps.called("check") == []
+
+
+async def test_a_drop_starts_a_new_run(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[awaiting(1, due), awaiting(2, due)],
+        resumes=[ran(1, "dropped"), ran(2, "accepted", "lost")],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        await running.decide("drop")
+        state = await running.phase("awaiting_decision")
+        assert state.thread_id == f"{MERCHANT}:dp_0001:run-2"
+        await running.decide("accept")
+        result = await running.handle.result()
+    assert result == f"{MERCHANT}:dp_0001:run-2: accepted"
+    assert len(steps.called("start_round")) == 2
+
+
+async def test_fight_returns_to_approval_on_the_same_run(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[awaiting(1, due)],
+        resumes=[awaiting(1, due), ran(1, "submitted", "won")],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        assert (await running.decide("fight")).status == "awaiting_approval"
+        await running.phase("awaiting_decision")
+        await running.decide("approve")
+        assert (await running.handle.result()).endswith("won")
+    assert len(steps.called("start_round")) == 1
+
+
+async def test_accepted_by_policy_closes_at_once(env: WorkflowEnvironment) -> None:
+    steps = Steps(starts=[ran(1, "accepted", "lost")])
+    async for running in dispute(env, steps):
+        assert await running.handle.result() == f"{MERCHANT}:dp_0001:run-1: accepted"
+    assert steps.called("resume_round") == []
+
+
+async def test_the_deadline_passing_expires_the_run(env: WorkflowEnvironment) -> None:
+    due = await deadline(env, days=2)
+    steps = Steps(starts=[awaiting(1, due)], settles=[ran(1, "expired")])
+    async for running in dispute(env, steps):
+        result = await running.handle.result()  # two days skipped
+    assert result == f"{MERCHANT}:dp_0001:run-1: expired"
+    assert steps.called("settle") == [("settle", "dp_0001")]
+    assert datetime.fromisoformat(due) <= await env.get_current_time()
+
+
+async def test_a_refused_decision_leaves_the_run_awaiting_approval(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[awaiting(1, due)],
+        resumes=[refused("no_draft", "there is no draft"), ran(1, "accepted", "lost")],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        with pytest.raises(WorkflowUpdateFailedError) as failed:
+            await running.decide("approve")
+        cause = failed.value.cause
+        assert isinstance(cause, ApplicationError)
+        assert (cause.type, cause.message, cause.details) == (
+            REFUSED,
+            "there is no draft",
+            ("no_draft",),
+        )
+        await running.phase("awaiting_decision")
+        await running.decide("accept")
+        assert (await running.handle.result()).endswith("accepted")
+
+
+async def test_a_decision_sent_as_the_round_reaches_approval_waits_for_it(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    gate = asyncio.Event()
+    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "accepted", "lost")], gate=gate)
+    async for running in dispute(env, steps):
+        await running.phase("starting")
+        decided = asyncio.create_task(running.decide("accept"))
+        await asyncio.sleep(0.5)  # the update is waiting in the workflow
+        gate.set()
+        assert (await decided).status == "accepted"
+        assert (await running.handle.result()).endswith("accepted")
+
+
+async def test_a_decision_when_none_is_awaited_is_refused(env: WorkflowEnvironment) -> None:
+    steps = Steps(starts=[ran(1, "submitted")], checks=[None] * 100)
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_issuer")
+        with pytest.raises(WorkflowUpdateFailedError) as failed:
+            await running.decide("approve")
+        cause = failed.value.cause
+        assert isinstance(cause, ApplicationError)
+        assert (cause.type, cause.details) == (REFUSED, ("not_awaiting",))
+        await running.handle.terminate()
+    assert steps.called("resume_round") == []
+
+
+async def test_a_retried_start_runs_the_round(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[RuntimeError("the gateway is down"), awaiting(1, due)],
+        resumes=[ran(1, "submitted", "won")],
+    )
+    async for running in dispute(env, steps):
+        await env.sleep(timedelta(seconds=31))  # the retry's wait, skipped
+        await running.phase("awaiting_decision")
+        await running.decide("approve")
+        assert (await running.handle.result()).endswith("won")
+    assert len(steps.called("start_round")) == 2
+
+
+async def test_a_run_still_going_is_settled_before_a_new_one(env: WorkflowEnvironment) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[refused("running", "run-1 is running"), ran(2, "accepted", "lost")],
+    )
+    async for running in dispute(env, steps):
+        result = await running.handle.result()  # the wait for settling skipped
+    assert result == f"{MERCHANT}:dp_0001:run-2: accepted"
+    assert len(steps.called("start_round")) == 2
+    assert due  # unused deadline: the run never awaited approval
+
+
+async def test_a_dispute_that_isnt_open_closes_its_workflow(env: WorkflowEnvironment) -> None:
+    steps = Steps(starts=[refused("not_open", "dp_0001 is won")])
+    async for running in dispute(env, steps):
+        assert await running.handle.result() == "not started: dp_0001 is won"
+
+
+async def test_a_resume_that_stops_is_settled_against_the_processor(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[awaiting(1, due)],
+        resumes=[RuntimeError("the processor didn't answer")],
+        settles=[ran(1, "failed", pending=True), ran(1, "submitted")],
+        checks=["won"],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        with pytest.raises(WorkflowUpdateFailedError):
+            await running.decide("approve")
+        result = await running.handle.result()
+    assert result == f"{MERCHANT}:dp_0001:run-1: submitted; the issuer decided: won"
+    assert len(steps.called("resume_round")) == 1  # not retried
+    assert len(steps.called("settle")) == 2
+
+
+async def test_a_resume_that_never_reached_the_processor_starts_a_new_run(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(
+        starts=[awaiting(1, due), awaiting(2, due)],
+        resumes=[RuntimeError("the worker stopped"), ran(2, "submitted", "won")],
+        settles=[ran(1, "failed")],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        with pytest.raises(WorkflowUpdateFailedError):
+            await running.decide("approve")
+        await running.phase("settling")
+        await env.sleep(SETTLE_WAIT + timedelta(minutes=1))  # until run-1 can be settled
+        state = await running.phase("awaiting_decision")
+        assert state.thread_id == f"{MERCHANT}:dp_0001:run-2"
+        await running.decide("approve")
+        assert (await running.handle.result()).endswith("won")
+
+
+async def test_intake_starts_a_workflow_per_new_dispute_never_two_at_once(
+    env: WorkflowEnvironment,
+) -> None:
+    merchant = f"m-{uuid.uuid4().hex[:8]}"
+    due = await deadline(env)
+    steps = Steps(
+        polls=[["dp_0001", "dp_0002"], [], ["dp_0001"]],
+        starts=[awaiting(1, due), awaiting(1, due)],
+    )
+    queue = f"test-{uuid.uuid4()}"
+    async with Worker(
+        env.client,
+        task_queue=queue,
+        workflows=[IntakeWorkflow, DisputeWorkflow],
+        activities=steps.all(),
+    ):
+        counts = [
+            await env.client.execute_workflow(
+                IntakeWorkflow.run, merchant, id=f"intake-{uuid.uuid4()}", task_queue=queue
+            )
+            for _ in range(3)
+        ]
+        for dispute in ("dp_0001", "dp_0002"):
+            handle = env.client.get_workflow_handle(dispute_id(merchant, dispute))
+            await Running(handle, env.client).phase("awaiting_decision")
+            await handle.terminate()
+    assert counts == [2, 0, 1]  # the third found dp_0001 again, with its workflow running
+    assert sorted(c[1] for c in steps.called("start_round")) == ["dp_0001", "dp_0002"]

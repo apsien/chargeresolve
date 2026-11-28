@@ -18,9 +18,13 @@ chargeresolve decide <dispute_id> fight       when there is no draft (accept rec
                                               or the round incomplete): writes one and
                                               shows it for approval
 chargeresolve decide <dispute_id> drop        drops it; a later run starts afresh
+chargeresolve workflow <dispute_id>           the dispute's workflow: what it waits for, or
+                                              why it closed
 
 decide also takes --by <name> (who decided; the login name by default) and --reason "..."
-(optional, in a few words). After the deadline, only drop is accepted.
+(optional, in a few words). After the deadline, only drop is accepted. When the dispute has a
+running workflow (the worker, `make run-worker`), decide goes through it, and the workflow
+resumes the round; otherwise it resumes the round directly.
 
 Every command takes --merchant <id> (before the command) for a merchant other than the
 default, larkfield-outdoor: e.g. larkfield-outdoor-stripe, whose processor is Stripe.
@@ -31,14 +35,20 @@ services `make run-*` starts.
 
 import argparse
 import asyncio
+import dataclasses
 import getpass
 import json
 import os
 import socket
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle
+from temporalio.client import WorkflowUpdateFailedError as UpdateFailed
+from temporalio.exceptions import ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
 
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import ToolRefused
@@ -46,9 +56,11 @@ from chargeresolve_agents import intake
 from chargeresolve_agents.rounds import RoundRefused, RunView, deadline
 from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
+from chargeresolve_agents.workflow import DECIDE, REFUSED, STATE, Decide, Ran, State, dispute_id
 from chargeresolve_domain.errors import ModelRefused, UpstreamError
 
 COLLECTOR = ("localhost", 4328)
+QUERY_TIMEOUT = timedelta(seconds=5)
 Json = dict[str, Any]
 
 
@@ -108,15 +120,21 @@ async def run(w: Wired, dispute_id: str) -> None:
 
 
 async def decide(
-    w: Wired, dispute_id: str, action: str, file: Path | None, by: str, reason: str | None
+    w: Wired,
+    settings: Settings,
+    dispute: str,
+    action: str,
+    file: Path | None,
+    by: str,
+    reason: str | None,
 ) -> None:
-    thread_id = await w.rounds.awaiting(dispute_id)
+    thread_id = await w.rounds.awaiting(dispute)
     if thread_id is None:
-        latest = await w.rounds.latest(dispute_id)
+        latest = await w.rounds.latest(dispute)
         if latest is not None and latest.status in ("submitted", "accepted"):
-            print(f"{dispute_id}: already {latest.status} ({latest.thread_id}, {latest.outcome})")
+            print(f"{dispute}: already {latest.status} ({latest.thread_id}, {latest.outcome})")
         else:
-            print(f"{dispute_id}: no run awaiting approval")
+            print(f"{dispute}: no run awaiting approval")
         sys.exit(1)
     fields: dict[str, Json] | None = None
     if action == "edit":
@@ -124,19 +142,89 @@ async def decide(
             sys.exit("edit needs --file <fields.json>")
         fields = json.loads(file.read_text())
         _check_fields(w, fields)
-    view = await w.rounds.resume_round(
-        thread_id,
-        action,  # type: ignore[arg-type]
-        fields,
-        by=by,
-        reason=reason,
-    )
+    handle = await _workflow(settings, dispute)
+    if handle is not None and await _running(handle):
+        print(f"Sent to the workflow {handle.id}")
+        try:
+            ran = await handle.execute_update(
+                DECIDE, Decide(action, by, reason, fields), result_type=Ran
+            )
+        except UpdateFailed as exc:
+            cause = exc.cause
+            if isinstance(cause, ApplicationError) and cause.type == REFUSED and cause.details:
+                raise RoundRefused(str(cause.details[0]), cause.message) from None
+            sys.exit(f"{handle.id}: {getattr(cause, 'message', None) or cause}")
+        view = dataclasses.replace(await w.rounds.view(ran.thread_id), warnings=tuple(ran.warnings))
+    else:
+        view = await w.rounds.resume_round(
+            thread_id,
+            action,  # type: ignore[arg-type]
+            fields,
+            by=by,
+            reason=reason,
+        )
     for warning in view.warnings:
         print(f"warning: {warning}")
     if view.status == "awaiting_approval":
         _show_draft(view)
     else:
         _show_result(view)
+
+
+async def workflow(settings: Settings, dispute: str) -> None:
+    handle = await _workflow(settings, dispute)
+    if handle is None:
+        sys.exit(f"Temporal isn't running at {settings.temporal_address} (make up)")
+    try:
+        described = await handle.describe()
+    except RPCError as exc:
+        if exc.status != RPCStatusCode.NOT_FOUND:
+            raise
+        sys.exit(f"{dispute}: no workflow (intake starts one for each new dispute)")
+    if described.status != WorkflowExecutionStatus.RUNNING:
+        status = described.status.name.lower() if described.status else "unknown"
+        why = await handle.result() if status == "completed" else "see the Temporal UI"
+        print(f"{handle.id}: {status}: {why}")
+        return
+    try:
+        state = await handle.query(STATE, result_type=State, rpc_timeout=QUERY_TIMEOUT)
+    except RPCError:
+        sys.exit(f"{handle.id}: running, but the worker doesn't answer (make run-worker)")
+    print(f"{handle.id}: {_phase(state)}")
+
+
+def _phase(state: State) -> str:
+    run = state.thread_id or ""
+    if state.phase == "awaiting_decision" and state.deadline:
+        due = {"evidence_due_by": state.deadline}
+        return f"waiting for a decision on {run}, by {_deadline(due)} ({_time_left(due)} left)"
+    if state.phase == "awaiting_issuer":
+        return f"waiting for the issuer to decide on {run}'s submission"
+    if state.phase == "deciding":
+        return f"resuming {run}: {state.detail}"
+    if state.phase == "settling":
+        return f"settling: {state.detail}"
+    return f"running a round {run}".rstrip()
+
+
+async def _workflow(settings: Settings, dispute: str) -> WorkflowHandle[Any, Any] | None:
+    """The dispute's workflow's handle; none when Temporal isn't running."""
+    host, _, port = settings.temporal_address.rpartition(":")
+    try:
+        socket.create_connection((host, int(port)), timeout=0.2).close()
+    except OSError:
+        return None
+    client = await Client.connect(settings.temporal_address)
+    return client.get_workflow_handle(dispute_id(settings.merchant, dispute))
+
+
+async def _running(handle: WorkflowHandle[Any, Any]) -> bool:
+    try:
+        return (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
 
 
 def _show_result(view: RunView) -> None:
@@ -263,6 +351,9 @@ def _collector_running() -> bool:
 
 async def _main(args: argparse.Namespace) -> None:
     settings = Settings(merchant=args.merchant) if args.merchant else Settings()
+    if args.command == "workflow":  # Temporal only
+        await workflow(settings, args.dispute_id)
+        return
     async with wired(settings) as w:
         try:
             if args.command == "poll":
@@ -272,7 +363,9 @@ async def _main(args: argparse.Namespace) -> None:
             elif args.command == "run":
                 await run(w, args.dispute_id)
             else:
-                await decide(w, args.dispute_id, args.action, args.file, args.by, args.reason)
+                await decide(
+                    w, settings, args.dispute_id, args.action, args.file, args.by, args.reason
+                )
         except (RoundRefused, ToolRefused) as exc:
             print(f"{exc.code.replace('_', ' ')}: {exc.message}")
             sys.exit(1)
@@ -300,6 +393,8 @@ def main() -> None:
     decide_parser.add_argument("--file", type=Path)
     decide_parser.add_argument("--by", default=getpass.getuser(), help="who decided")
     decide_parser.add_argument("--reason", help="why, in a few words (optional)")
+    workflow_parser = commands.add_parser("workflow", help="the dispute's workflow")
+    workflow_parser.add_argument("dispute_id")
     args = parser.parse_args()
     if not os.environ.get(telemetry.ENDPOINT) and _collector_running():
         os.environ[telemetry.ENDPOINT] = f"http://{COLLECTOR[0]}:{COLLECTOR[1]}"
