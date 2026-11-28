@@ -8,10 +8,14 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from gateway_fakes import make_harness, message, overloaded, stream_events
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from chargeresolve_gateway.executor import CallContext, GatewayError, _masked_json
+from chargeresolve_gateway.main import create_app
+from chargeresolve_gateway.metering import to_row
+from chargeresolve_gateway.settings import Settings
 from chargeresolve_pii.personal import mask
 from chargeresolve_pii.prohibited import redact
 
@@ -94,6 +98,30 @@ async def test_the_span_has_the_masked_prompt_and_completion(spans: InMemorySpan
     assert attributes["langfuse.trace.metadata.tenant"] == "larkfield-outdoor"
     assert json.loads(str(attributes["langfuse.observation.usage_details"]))["input"] == 100
     assert json.loads(str(attributes["langfuse.observation.cost_details"])) == {"total": 0.00014}
+
+
+def test_the_callers_names_are_masked_for_langfuse_only(spans: InMemorySpanExporter) -> None:
+    """Over HTTP: the request's `mask` names reach the span masked, and the model as sent."""
+    harness = make_harness({"model-a": [message("Signed for by J. Rivera, so Jane got it.")]})
+    body = {
+        "route": "test",
+        "tenant_id": "larkfield-outdoor",
+        "request": {"messages": [{"role": "user", "content": "signed_by: J. Rivera"}]},
+        "mask": ["J. Rivera", "Jane Rivera"],
+    }
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    with TestClient(create_app(settings, executor=harness.executor)) as client:
+        assert client.post("/v1/generate", json=body).status_code == 200
+
+    (call,) = [s for s in spans.get_finished_spans() if s.name == "llm.call"]
+    attributes = dict(call.attributes or {})
+    assert "signed_by: [NAME]" in str(attributes["langfuse.observation.input"])
+    completion = str(attributes["langfuse.observation.output"])
+    assert "Signed for by [NAME], so [NAME] got it." in completion
+    (_, params) = harness.platform.calls[0]
+    assert params["messages"][0]["content"] == "signed_by: J. Rivera"
+    row = to_row(harness.metered[0])  # what metering stores: no names
+    assert "Rivera" not in str({c.key: getattr(row, c.key) for c in row.__table__.columns})
 
 
 async def test_a_streamed_completion_is_put_together(spans: InMemorySpanExporter) -> None:

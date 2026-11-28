@@ -18,6 +18,7 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, ConfigDict
 
 from chargeresolve_adapters.mcp import ToolRefused, load_pins
+from chargeresolve_agents.chat_model import NAMES
 from chargeresolve_agents.graph import Systems
 from chargeresolve_agents.rules import load_requirements
 
@@ -235,6 +236,7 @@ class Script:
     parallel: int = 4  # evidence agents expected to run at once
     minimum: dict[str, list[str]] = field(default_factory=dict)  # always run, by reason code
     calls: dict[str, int] = field(default_factory=dict)
+    known: dict[str, list[list[str]]] = field(default_factory=dict)  # route -> names, each call
     _barrier: asyncio.Barrier | None = None
 
     def systems(self, store_: FakeServer, processor: FakeServer) -> Systems:
@@ -261,6 +263,7 @@ class Script:
     async def answer(self, route: str, messages: list[BaseMessage]) -> AIMessage | Json:
         self.calls[route] = self.calls.get(route, 0) + 1
         self.inputs.setdefault(route, []).append(messages[-1].text)
+        self.known.setdefault(route, []).append(sorted(NAMES.get() or ()))
         if route == "supervisor":
             return {"agents": self.agents}
         if route == "writer":

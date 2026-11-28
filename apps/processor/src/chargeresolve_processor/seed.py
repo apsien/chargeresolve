@@ -509,6 +509,8 @@ def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[
     ordinary = support_seed.generate(data, rng, skip=disputed)
     seeded.support.conversations += _renumbered(ordinary, len(seeded.support.conversations))
     seeded.support.messages += ordinary.messages
+    known = {c["id"] for c in seeded.support.customers}
+    seeded.support.customers += [c for c in ordinary.customers if c["id"] not in known]
     carrier = carrier_seed.build(data, seeded.signed, rng)
     _load_into(CarrierSettings().database_url, lambda engine: carrier_seed.load(engine, carrier))
     _load_into(

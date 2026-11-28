@@ -1,5 +1,6 @@
 """The support desk: ordinary conversations from templates, never on disputed orders, with no
-emails or phone numbers; planted ones; its tools as reviewed; a token needed."""
+emails or phone numbers; planted ones; the customer's name masked for the agents; its tools as
+reviewed; a token needed."""
 
 import random
 import re
@@ -47,6 +48,8 @@ def support(data: Dataset, disputed: dict[str, Any]) -> SupportData:
     planted = SupportData()
     planted.add("damaged", disputed, data, NOW - timedelta(days=10))
     ordinary = conversations(data, random.Random(3), skip={disputed["id"]})
+    known = {c["id"] for c in planted.customers}
+    planted.customers += [c for c in ordinary.customers if c["id"] not in known]
     for c in ordinary.conversations:
         planted.conversations.append({**c, "id": f"{c['id']}-o"})
     for m in ordinary.messages:
@@ -102,6 +105,26 @@ async def test_a_conversation_lists_and_reads_with_message_ids(
     assert [m["sender"] for m in messages] == ["customer", "staff", "customer"]
     assert "damaged" in messages[0]["text"]
     assert missing.is_error
+
+
+@pytest.mark.anyio
+async def test_the_agents_read_the_customers_name_masked(
+    app: FastAPI, data: Dataset, disputed: dict[str, Any]
+) -> None:
+    customer = next(c for c in data.customers if c["id"] == disputed["customer_id"])
+    listed = await _call(app, "list_conversations", {"order_id": disputed["id"]})
+    [summary] = listed.structured_content["conversations"]
+    read = await _call(app, "get_conversation", {"conversation_id": summary["conversation_id"]})
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://s"
+    ) as h:
+        rest = (await h.get(f"/conversations/{summary['conversation_id']}")).json()
+
+    texts = [m["text"] for m in read.structured_content["messages"]]
+    assert customer["first_name"] in rest["messages"][1]["text"]  # the desk keeps it
+    assert rest["customer"]["last_name"] == customer["last_name"]
+    assert customer["first_name"] not in " ".join(texts)
+    assert "[NAME]" in texts[1]  # "Sorry to hear that, [NAME]. ..."
 
 
 @pytest.mark.anyio

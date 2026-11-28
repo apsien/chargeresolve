@@ -102,6 +102,8 @@ class CallRequest(BaseModel):
     conversation_id: uuid.UUID | None = None
     trace_id: str | None = None
     dispute_id: str | None = None  # the dispute the call serves, for the budget per dispute
+    # Names to mask in what goes to Langfuse (never in what goes to the model); not stored.
+    mask: list[str] = []
 
     def context(self, request: Request) -> CallContext:
         return CallContext(
@@ -109,6 +111,7 @@ class CallRequest(BaseModel):
             conversation_id=self.conversation_id,
             trace_id=self.trace_id,
             dispute_id=self.dispute_id,
+            mask=tuple(self.mask),
             parent=_caller(request),
         )
 

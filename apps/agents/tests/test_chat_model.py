@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pydantic import BaseModel
 
 import chargeresolve_telemetry as telemetry
-from chargeresolve_agents.chat_model import DISPUTE, GatewayChatModel
+from chargeresolve_agents.chat_model import DISPUTE, NAMES, GatewayChatModel
 from chargeresolve_domain.errors import ModelRefused, ModelUnavailable
 from chargeresolve_gateway.main import create_app
 from chargeresolve_gateway.settings import Settings
@@ -234,3 +234,15 @@ async def test_a_call_made_for_a_dispute_names_it_for_the_dispute_budget() -> No
         await gateway.model().ainvoke([HumanMessage("For no dispute")])
 
     assert [r.context.dispute_id for r in gateway.harness.metered] == ["dp_0003", None]
+
+
+async def test_a_call_sends_the_rounds_known_names_for_langfuse() -> None:
+    async with Gateway([_message(_text("One.")), _message(_text("Two."))]) as gateway:
+        token = NAMES.set({"J. Rivera"})
+        try:
+            await gateway.model().ainvoke([HumanMessage("Signed for by J. Rivera")])
+        finally:
+            NAMES.reset(token)
+        await gateway.model().ainvoke([HumanMessage("No names known")])
+
+    assert [r.context.mask for r in gateway.harness.metered] == [("J. Rivera",), ()]

@@ -1,8 +1,9 @@
-"""Personal data: email addresses and phone numbers. Kept, unlike
+"""Personal data: email addresses, phone numbers, and known names. Kept, unlike
 prohibited data, but only where they're needed:
 
   mask(text)        replaced for good, where nobody needs them back: logs, content gaps,
                     audit details                                          [EMAIL] [PHONE]
+  mask(text, names) the given names too, from the records that hold them           [NAME]
   tokenize(text)    replaced by numbered placeholders, with the values returned separately
                     to be stored encrypted: messages                    [EMAIL_1] [PHONE_1]
   restore(text, values)  the text as written, for the people and models that need it
@@ -12,12 +13,20 @@ prohibited data, but only where they're needed:
                     or 4155550132 (10 digits, or 11 starting with 1); and international
                     ones starting with "+", +44 20 7946 0958
 
+  names            only the ones given: a pattern can't tell a name from a word, but every
+                    name that matters is in a record (the signer of a delivery, the
+                    customer of a conversation). Whole words, capitalized as names are
+                    (the first letter upper case, the rest in any case: "Will" and "WILL",
+                    not "will"), with each name's initial-and-surname form and its parts:
+                    "Jane Rivera" also masks "J. Rivera", "Jane", and "Rivera"
+
 Order numbers stay (EO-101631: they identify no one on their own), and so do tracking
 numbers (12 or 22 digits), one-time codes, prices, and dates.
 """
 
+import functools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Literal
 
 PersonalKind = Literal["email", "phone"]
@@ -34,9 +43,11 @@ _PHONE = re.compile(
 _INTERNATIONAL_DIGITS = range(8, 16)  # E.164: at most 15 digits
 
 
-def mask(text: str) -> str:
-    """Emails as [EMAIL], phone numbers as [PHONE]."""
-    return _replace(text, lambda kind, _: f"[{kind.upper()}]")
+def mask(text: str, names: Iterable[str] = ()) -> str:
+    """Emails as [EMAIL], phone numbers as [PHONE], and the given names as [NAME]."""
+    text = _replace(text, lambda kind, _: f"[{kind.upper()}]")
+    pattern = _names_pattern(frozenset(names))
+    return pattern.sub("[NAME]", text) if pattern else text
 
 
 def tokenize(text: str) -> tuple[str, dict[str, str]]:
@@ -74,3 +85,30 @@ def _replace(text: str, replacement: Callable[[PersonalKind, str], str]) -> str:
         return replacement("phone", value)
 
     return _PHONE.sub(phone, text)
+
+
+@functools.lru_cache(maxsize=64)
+def _names_pattern(names: frozenset[str]) -> re.Pattern[str] | None:
+    """One pattern for the names' forms, longest first, so "Jane Rivera" is one [NAME]."""
+    forms: set[str] = set()
+    for name in names:
+        parts = name.split()
+        if not parts:
+            continue
+        forms.add(" ".join(parts))
+        if len(parts) > 1:
+            forms.add(f"{parts[0][0]}. {parts[-1]}")
+        # Parts, but not initials ("J."): one letter is no name.
+        forms |= {part for part in parts if len(part.rstrip(".")) > 1}
+    if not forms:
+        return None
+    alternatives = "|".join(
+        r"\s+".join(map(_word, form.split())) for form in sorted(forms, key=len, reverse=True)
+    )
+    return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)")
+
+
+def _word(word: str) -> str:
+    """A name's word: its first letter upper case, the rest in any case."""
+    rest = f"(?i:{re.escape(word[1:])})" if len(word) > 1 else ""
+    return re.escape(word[0].upper()) + rest
