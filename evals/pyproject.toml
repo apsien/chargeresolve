@@ -7,6 +7,7 @@ dependencies = [
     "chargeresolve-agents",
     "chargeresolve-db",
     "chargeresolve-processor",
+    "chargeresolve-support",
     "pyyaml",
     "sqlalchemy",
 ]
@@ -15,6 +16,7 @@ dependencies = [
 chargeresolve-agents = { workspace = true }
 chargeresolve-db = { workspace = true }
 chargeresolve-processor = { workspace = true }
+chargeresolve-support = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

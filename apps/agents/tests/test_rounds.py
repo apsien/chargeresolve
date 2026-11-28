@@ -161,6 +161,18 @@ async def test_the_reviewers_fixes_go_back_to_the_writer(engine: AsyncEngine) ->
     assert view.state["review"]["ok"] is True
 
 
+async def test_each_drafts_review_is_read_from_the_checkpoints(engine: AsyncEngine) -> None:
+    reviews = [{"ok": False, "fixes": ["shipping_date: add it"]}, {"ok": True, "fixes": []}]
+    w = _world(engine, Script(reviews=reviews))
+    view = await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(view.thread_id, "approve", by="sam")
+
+    assert await w.rounds.reviews(view.thread_id) == [
+        {"ok": False, "fixes": ["shipping_date: add it"], "by": "model"},
+        {"ok": True, "fixes": [], "by": "model"},
+    ]
+
+
 async def test_approve_submits_once_with_the_rounds_key(engine: AsyncEngine) -> None:
     w = _world(engine)
     view = await w.rounds.start_round(DISPUTE_ID)

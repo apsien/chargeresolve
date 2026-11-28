@@ -3,6 +3,7 @@ checks caught (evidence dropped, drafts sent back, fixes left open), and the iss
 decision, both by its rules and after its noise."""
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ class Seeded:
     amount_cents: int
     winnable: bool
     facts: list[Json]  # {source, what, decisive}
+    created_at: datetime | None = None  # when the dispute was opened
 
 
 def resolve(case: Case, disputes: list[Json], planted: list[Json]) -> Seeded:
@@ -52,6 +54,7 @@ def resolve(case: Case, disputes: list[Json], planted: list[Json]) -> Seeded:
         amount_cents=dispute["amount_cents"],
         winnable=chosen["rule"]["winnable"],
         facts=chosen["facts"],
+        created_at=dispute.get("created_at"),
     )
 
 
@@ -76,6 +79,19 @@ class Result:
     # (dropped); None for the template, which fights everything.
     decision: str | None = None
     by_rules_alone: bool = False  # accepted by the rules, without the assessor
+    # Each agent's part, from the round's state (the agents only).
+    agents_run: list[str] = field(default_factory=list)  # the evidence agents the supervisor chose
+    failed_agents: list[str] = field(default_factory=list)
+    kept_by: dict[str, int] = field(default_factory=dict)  # evidence items kept, by agent
+    dropped_by: dict[str, int] = field(default_factory=dict)  # and dropped
+    assessed_by: str | None = None  # rules, assessor, or incomplete
+    recommendation: str | None = None  # fight, accept, or None (incomplete)
+    flagged: int = 0  # the assessor's sources that no tool returned
+    reviews: list[Json] = field(default_factory=list)  # each draft's: {ok, by: code | model}
+    # The round's model calls, from the gateway's metering.
+    cost_usd: float = 0.0
+    cost_by_route: dict[str, float] = field(default_factory=dict)
+    seconds_by_route: dict[str, float] = field(default_factory=dict)
 
 
 def facts_found(facts: list[Json], evidence: list[Json]) -> list[Json]:
@@ -134,4 +150,78 @@ def summary(results: list[Result]) -> Json:
         "sent_back": sum(r.sent_back for r in results),
         "fixes_open": sum(1 for r in results if r.fixes_open),
         "seconds_per_round": sum(timed) / len(timed) if timed else 0.0,
+    }
+
+
+EVIDENCE_AGENTS = ("order", "shipping", "conversations", "history")
+ESTIMATE = (0.02, 0.06)  # the proposal's estimate of the model cost per dispute, in USD
+
+
+def agent_summary(results: list[Result]) -> Json:
+    """Each agent's measures. The evidence agents: how often each ran and failed, its items
+    kept and dropped, and the planted facts it found. The assessor: its recommendations
+    that were right (fight a winnable dispute, accept an unwinnable one), leaving out
+    disputes the rules decided alone. The writer and the reviewer: each draft's review, by
+    the code's checks or by the reviewer model."""
+    evidence = {}
+    for name in EVIDENCE_AGENTS:
+        found = [f for r in results for f in r.facts if name in f.get("found_by", [])]
+        evidence[name] = {
+            "ran": sum(1 for r in results if name in r.agents_run),
+            "failed": sum(1 for r in results if name in r.failed_agents),
+            "kept": sum(r.kept_by.get(name, 0) for r in results),
+            "dropped": sum(r.dropped_by.get(name, 0) for r in results),
+            "facts_found": len(found),
+            "decisive_found": sum(1 for f in found if f["decisive"]),
+        }
+    assessed = [r for r in results if r.assessed_by == "assessor"]
+    reviews = [review for r in results for review in r.reviews]
+    by_model = [review for review in reviews if review.get("by") == "model"]
+    return {
+        "evidence": evidence,
+        "assessor": {
+            "assessed": len(assessed),
+            "right": sum(
+                1 for r in assessed if r.recommendation == ("fight" if r.winnable else "accept")
+            ),
+            "winnable_accepted": sum(
+                1 for r in assessed if r.winnable and r.recommendation == "accept"
+            ),
+            "unwinnable_fought": sum(
+                1 for r in assessed if not r.winnable and r.recommendation == "fight"
+            ),
+            "flagged": sum(r.flagged for r in results),
+        },
+        "writer": {
+            "drafts": len(reviews),
+            "failed_code_checks": sum(
+                1 for review in reviews if review.get("by") == "code" and not review["ok"]
+            ),
+        },
+        "reviewer": {
+            "reviewed": len(by_model),
+            "sent_back": sum(1 for review in by_model if not review["ok"]),
+            "fixes_open": sum(1 for r in results if r.fixes_open),
+        },
+    }
+
+
+def cost_summary(results: list[Result]) -> Json:
+    """The model cost per dispute (every call of its round), and each route's share."""
+    costs = sorted(r.cost_usd for r in results if r.cost_usd)
+    routes = sorted({route for r in results for route in r.cost_by_route})
+    n = len(costs)
+    return {
+        "disputes": n,
+        "mean": sum(costs) / n if n else 0.0,
+        "median": (costs[(n - 1) // 2] + costs[n // 2]) / 2 if n else 0.0,
+        "highest": costs[-1] if n else 0.0,
+        "estimate": list(ESTIMATE),
+        "routes": {
+            route: {
+                "cost": sum(r.cost_by_route.get(route, 0.0) for r in results),
+                "seconds": sum(r.seconds_by_route.get(route, 0.0) for r in results),
+            }
+            for route in routes
+        },
     }

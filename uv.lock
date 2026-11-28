@@ -512,6 +512,7 @@ dependencies = [
     { name = "chargeresolve-agents" },
     { name = "chargeresolve-db" },
     { name = "chargeresolve-processor" },
+    { name = "chargeresolve-support" },
     { name = "pyyaml" },
     { name = "sqlalchemy" },
 ]
@@ -521,6 +522,7 @@ requires-dist = [
     { name = "chargeresolve-agents", editable = "apps/agents" },
     { name = "chargeresolve-db", editable = "libs/db" },
     { name = "chargeresolve-processor", editable = "apps/processor" },
+    { name = "chargeresolve-support", editable = "apps/support" },
     { name = "pyyaml" },
     { name = "sqlalchemy" },
 ]

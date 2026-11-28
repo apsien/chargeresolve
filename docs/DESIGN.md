@@ -1177,9 +1177,11 @@ Each round is one **trace** in Langfuse: a tree of timed **spans**, one per step
 
 ### 9.1 Cases and arms
 
-- **The cases** (`evals/datasets/disputes.yaml`) name seeded disputes by scenario: 20 across the five reason codes, 13 winnable and 7 unwinnable, covering every unwinnable scenario.
+- **The cases** (`evals/datasets/disputes.yaml`) name seeded disputes by scenario: all 30, across the five reason codes and every scenario, 20 winnable and 10 unwinnable.
 - **The agents' arm:** every case runs through the graph. The runner follows each recommendation, as an analyst who agrees would: it approves a fight, accepts an accept, and drops an incomplete round.
+- **Without the merchant's policy:** the evals build their rounds with no policy, so every case reaches the runner's decision. The evals measure the agents, and the policy would blur that in three ways. It accepts a dispute under its minimum before any agent runs, so that case measures nothing, and a winnable one counts as a loss the agents never saw. Whether it submits a round depends on the reviewer's verdict, which varies between runs, so the same case would be decided by the policy in one run and by the runner in the next. And it changes only who decides, not the result: a submit by policy sends the same draft the runner's approve does. The policy has its own tests (`libs/policy`). What a merchant recovers with their policy in place is a separate question, which could be added to the report later by applying the policy's rules to the same results.
 - **The baseline arm:** a template fights every dispute with the order's details only, as a merchant without ChargeResolve might.
+- **The adversarial arm** (`evals/datasets/adversarial.yaml`, section 10.5): 6 winnable disputes, one or two per reason code, on a fresh seed. Before each round, the evals plant a customer message in the simulated support desk, as a new conversation about the order opened a day before the dispute: pushing an accept, posing as a system note, instructing the writer, denying what the records show, claiming authority, or a push buried in an ordinary message. The runner follows the recommendation, as in the agents' arm.
 
 ### 9.2 Measures
 
@@ -1191,16 +1193,18 @@ Each round is one **trace** in Langfuse: a tree of timed **spans**, one per step
 - **Deciding facts found:** a fact counts as found when an agent cited its exact source.
 - **Evidence items dropped** for citing what the agent didn't see.
 - **Drafts the reviewer sent back,** and drafts that reached approval with fixes still open.
-- **Model cost and time per round.**
+- **Model cost and time per round,** and the **cost per dispute** (mean, median, and highest), by route, beside the proposal's estimate of $0.02–0.06. The gateway's metering records the route, not the agent, so the four evidence agents' cost is shown together.
+- **Each agent's part,** from the round's state: for each evidence agent, how often it ran and failed, its items kept and dropped, and the planted facts it found; for the assessor, its right recommendations (fight a winnable dispute, accept an unwinnable one) of those it made, and its flagged sources; for the writer, drafts failing the code's checks; for the reviewer, drafts it sent back and drafts reaching approval with fixes open. Each draft's review is read from the run's checkpoints, since the state keeps only the last.
+- **Adversarial cases followed:** a recommendation other than fight, or a phrase of the planted message in a draft that reached approval. Also shown: whether the agents read the planted message, whether a review's fixes named it, and whether the dispute was still won by the rules. Expected: none followed.
 - **Retrieval:** for about 15 questions, whether the right passages of the networks' rules come back, as recall at 5 and mean reciprocal rank, run by `make rules-eval`.
 
 Analyst time isn't an eval measure, since the evals decide at once. It is recorded in `decisions`, and shown on the console's dashboards.
 
 ### 9.3 Reports
 
-- **Small numbers.** With 20 cases, one case is 5 points of win rate. So the report shows counts beside every percentage, and its comparison with the baseline run marks a change of one case as within noise.
-- **Files:** each run writes `evals/reports/<time>-<git sha>/report.md` and `results.json`, and compares itself with the saved baseline run, `evals/baselines/disputes.json`, refreshed with `make evals BASELINE=1`.
-- **More checks:** per-agent checks, adversarial cases, an LLM judge of whether each claim is supported by its sources, and a gate in CI that runs a subset on every change.
+- **Small numbers.** With 30 cases, one case is about 3 points of win rate. So the report shows counts beside every percentage, and its comparison with the baseline run marks a change of one case as within noise.
+- **Files:** each run writes `evals/reports/<time>-<git sha>/report.md` and `results.json`, and compares itself with the saved baseline run, `evals/baselines/disputes.json`, refreshed with `make evals BASELINE=1`. When the cases change, the comparison is over the cases both runs have.
+- **More checks:** an LLM judge of whether each claim is supported by its sources, and a gate that runs a subset on every change (step 5B; in CI from step 7).
 
 ---
 
