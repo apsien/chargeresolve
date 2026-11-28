@@ -1,0 +1,174 @@
+{
+  "realm": "chargeresolve",
+  "displayName": "ChargeResolve",
+  "enabled": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 28800,
+  "ssoSessionMaxLifespan": 36000,
+  "groups": [
+    {
+      "name": "roles",
+      "subGroups": [
+        {
+          "name": "analyst"
+        },
+        {
+          "name": "supervisor"
+        }
+      ]
+    },
+    {
+      "name": "merchants",
+      "subGroups": [
+        {
+          "name": "larkfield-outdoor"
+        },
+        {
+          "name": "larkfield-outdoor-stripe"
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "chargeresolve-console",
+      "name": "ChargeResolve console",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "chargeresolve-console-local-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3100/auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3100/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "chargeresolve-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "chargeresolve-local",
+      "name": "Local tokens for trying the API (never in a deployment)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "chargeresolve-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "sam",
+      "firstName": "Sam",
+      "lastName": "Rivera",
+      "email": "sam@chargeresolve.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "chargeresolve",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/roles/analyst",
+        "/merchants/larkfield-outdoor",
+        "/merchants/larkfield-outdoor-stripe"
+      ]
+    },
+    {
+      "username": "alex",
+      "firstName": "Alex",
+      "lastName": "Morgan",
+      "email": "alex@chargeresolve.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "chargeresolve",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/roles/supervisor",
+        "/merchants/larkfield-outdoor",
+        "/merchants/larkfield-outdoor-stripe"
+      ]
+    },
+    {
+      "username": "kim",
+      "firstName": "Kim",
+      "lastName": "Lee",
+      "email": "kim@chargeresolve.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "chargeresolve",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/roles/analyst",
+        "/merchants/larkfield-outdoor-stripe"
+      ]
+    }
+  ]
+}

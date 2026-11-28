@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "chargeresolve-adapters",
     "chargeresolve-agents",
+    "chargeresolve-api",
     "chargeresolve-carrier",
     "chargeresolve-db",
     "chargeresolve-domain",
@@ -34,6 +35,7 @@ members = ["apps/*", "libs/*", "evals"]
 [tool.uv.sources]
 chargeresolve-adapters = { workspace = true }
 chargeresolve-agents = { workspace = true }
+chargeresolve-api = { workspace = true }
 chargeresolve-carrier = { workspace = true }
 chargeresolve-db = { workspace = true }
 chargeresolve-domain = { workspace = true }
@@ -70,6 +72,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 known-first-party = [
     "chargeresolve_adapters",
     "chargeresolve_agents",
+    "chargeresolve_api",
     "chargeresolve_carrier",
     "chargeresolve_db",
     "chargeresolve_domain",
@@ -92,6 +95,7 @@ plugins = ["pydantic.mypy"]
 packages = [
     "chargeresolve_adapters",
     "chargeresolve_agents",
+    "chargeresolve_api",
     "chargeresolve_carrier",
     "chargeresolve_db",
     "chargeresolve_domain",
@@ -116,4 +120,4 @@ ignore_missing_imports = true
 testpaths = ["apps", "libs", "evals"]
 addopts = "--import-mode=importlib"
 # Shared test helpers that test modules import directly.
-pythonpath = ["apps/gateway/tests", "apps/agents/tests"]
+pythonpath = ["apps/gateway/tests", "apps/agents/tests", "apps/api/tests"]
