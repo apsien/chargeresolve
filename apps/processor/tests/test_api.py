@@ -49,7 +49,9 @@ def engine(make_database: Callable[[str], str], seeded: Seeded) -> Engine:
 
 @pytest.fixture
 def client(engine: Engine) -> TestClient:
-    return TestClient(create_app(Settings(issuer_noise=0), engine))
+    return TestClient(
+        create_app(Settings(issuer_noise=0, issuer_delay_s=0, second_round_reason_codes=[]), engine)
+    )
 
 
 def _scenario(seeded: Seeded, name: str) -> tuple[str, dict[str, Any]]:
@@ -231,7 +233,10 @@ def test_a_charge_shows_the_card_and_its_other_charges(client: TestClient, seede
 
 @pytest.fixture
 async def app(engine: Engine) -> AsyncIterator[FastAPI]:
-    app = create_app(Settings(mcp_tokens=TOKENS, issuer_noise=0), engine)
+    app = create_app(
+        Settings(mcp_tokens=TOKENS, issuer_noise=0, issuer_delay_s=0, second_round_reason_codes=[]),
+        engine,
+    )
     async with app.router.lifespan_context(app):
         yield app
 
@@ -301,3 +306,86 @@ async def test_evidence_through_mcp_is_decided(app: FastAPI, seeded: Seeded) -> 
 
     view = result.structured_content
     assert (view["dispute_id"], view["status"], view["days_left"]) == (dispute_id, "won", None)
+
+
+# The issuer's review time, and second rounds.
+
+
+def _lifetime_client(engine: Engine, delay_s: float = 0) -> TestClient:
+    settings = Settings(issuer_noise=0, issuer_delay_s=delay_s)  # second rounds as by default
+    return TestClient(create_app(settings, engine))
+
+
+def _age_submissions(engine: Engine, by: timedelta) -> None:
+    s = schema.submissions
+    with engine.begin() as conn:
+        conn.execute(s.update().values(submitted_at=s.c.submitted_at - by))
+
+
+def test_a_submission_is_under_review_until_the_issuers_review_time_has_passed(
+    engine: Engine, seeded: Seeded
+) -> None:
+    client = _lifetime_client(engine, delay_s=3600)
+    dispute_id, rule = _scenario(seeded, "delivered")
+
+    submitted = _submit(client, dispute_id, _winning(rule), f"{dispute_id}:round-1").json()
+    _age_submissions(engine, timedelta(minutes=59))
+    still = client.get(f"/merchants/{MERCHANT}/disputes/{dispute_id}").json()
+    _age_submissions(engine, timedelta(minutes=2))
+    decided = client.get(f"/merchants/{MERCHANT}/disputes/{dispute_id}").json()
+
+    assert (submitted["status"], submitted["closed_by"]) == ("under_review", None)
+    assert (still["status"], still["decided_at"]) == ("under_review", None)
+    assert (decided["status"], decided["closed_by"]) == ("won", "issuer")
+    assert decided["decided_at"] is not None
+
+
+def test_a_lost_first_round_whose_reason_code_allows_it_is_reopened_once(
+    engine: Engine, seeded: Seeded
+) -> None:
+    client = _lifetime_client(engine)
+    dispute_id, _ = _scenario(seeded, "delivered")  # product_not_received
+    losing = {"uncategorized_text": {"text": "We shipped it.", "sources": []}}
+
+    reopened = _submit(client, dispute_id, losing, f"{dispute_id}:round-1").json()
+    repeated = _submit(client, dispute_id, losing, f"{dispute_id}:round-1").json()
+    final = _submit(client, dispute_id, losing, f"{dispute_id}:round-2").json()
+    third = _submit(client, dispute_id, losing, f"{dispute_id}:round-3")
+
+    assert (reopened["round"], reopened["status"], reopened["closed_by"]) == (
+        2,
+        "needs_response",
+        None,
+    )
+    assert reopened["submission"] is None  # the new round's: none yet
+    due = datetime.fromisoformat(reopened["evidence_due_by"])
+    assert timedelta(days=6, hours=23) < due - datetime.now(UTC) <= timedelta(days=7)
+    assert repeated["round"] == 2  # the first round's key again: the dispute as it is
+    assert (final["round"], final["status"], final["closed_by"]) == (2, "lost", "issuer")
+    assert final["submission"]["idempotency_key"] == f"{dispute_id}:round-2"
+    assert third.status_code == 409  # no third round
+
+
+def test_a_lost_dispute_of_another_reason_code_stays_lost(engine: Engine, seeded: Seeded) -> None:
+    client = _lifetime_client(engine)
+    planted = next(
+        p
+        for p in seeded.planted
+        if next(d for d in seeded.disputes if d["id"] == p["dispute_id"])["reason_code"]
+        == "fraudulent"
+    )
+    dispute_id = planted["dispute_id"]
+    losing = {"uncategorized_text": {"text": "We shipped it.", "sources": []}}
+
+    decided = _submit(client, dispute_id, losing, f"{dispute_id}:round-1").json()
+
+    assert (decided["round"], decided["status"], decided["closed_by"]) == (1, "lost", "issuer")
+
+
+def test_a_won_first_round_isnt_reopened(engine: Engine, seeded: Seeded) -> None:
+    client = _lifetime_client(engine)
+    dispute_id, rule = _scenario(seeded, "delivered")
+
+    decided = _submit(client, dispute_id, _winning(rule), f"{dispute_id}:round-1").json()
+
+    assert (decided["round"], decided["status"]) == (1, "won")

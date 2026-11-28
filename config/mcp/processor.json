@@ -130,6 +130,11 @@
             "title": "Reason Code",
             "type": "string"
           },
+          "round": {
+            "default": 1,
+            "title": "Round",
+            "type": "integer"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -322,7 +327,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "A dispute: why the customer disputed the charge (reason code), the amount, the charge and order it is for, its status and who closed it, the deadline and days left to submit evidence, and the submission, if evidence was submitted.",
+      "description": "A dispute: why the customer disputed the charge (reason code), the amount, the charge and order it is for, its status and who closed it, the deadline and days left to submit evidence, and the submission, if evidence was submitted. Round 2 when a lost first decision was reopened for another response.",
       "inputSchema": {
         "properties": {
           "dispute_id": {
@@ -442,6 +447,11 @@
           "reason_code": {
             "title": "Reason Code",
             "type": "string"
+          },
+          "round": {
+            "default": 1,
+            "title": "Round",
+            "type": "integer"
           },
           "status": {
             "title": "Status",
@@ -576,6 +586,11 @@
               "reason_code": {
                 "title": "Reason Code",
                 "type": "string"
+              },
+              "round": {
+                "default": 1,
+                "title": "Round",
+                "type": "integer"
               },
               "status": {
                 "title": "Status",
@@ -1047,6 +1062,11 @@
           "reason_code": {
             "title": "Reason Code",
             "type": "string"
+          },
+          "round": {
+            "default": 1,
+            "title": "Round",
+            "type": "integer"
           },
           "status": {
             "title": "Status",

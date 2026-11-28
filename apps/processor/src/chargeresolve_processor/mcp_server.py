@@ -103,6 +103,9 @@ class DisputeView(BaseModel):
     evidence_due_by: str  # an ISO date-time
     days_left: int | None  # none once closed
     decided_on: str | None
+    # 2 when the processor reopened a lost first round for another response; the submission
+    # and deadline are the round's.
+    round: int = 1
 
 
 class DisputeList(BaseModel):
@@ -230,7 +233,8 @@ def create_processor_mcp_app(backend: Backend, tokens: Mapping[str, str], name: 
         description=(
             "A dispute: why the customer disputed the charge (reason code), the amount, the "
             "charge and order it is for, its status and who closed it, the deadline and days "
-            "left to submit evidence, and the submission, if evidence was submitted."
+            "left to submit evidence, and the submission, if evidence was submitted. Round 2 "
+            "when a lost first decision was reopened for another response."
         ),
         annotations=READ,
     )
@@ -367,6 +371,7 @@ def _dispute_view(data: Json, now: datetime) -> DisputeView:
         evidence_due_by=data["evidence_due_by"],
         days_left=max((due - now).days, 0) if open_ else None,
         decided_on=data["decided_at"][:10] if data["decided_at"] else None,
+        round=data.get("round", 1),
     )
 
 

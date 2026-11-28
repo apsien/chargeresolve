@@ -75,7 +75,15 @@ async def processor_tools(make_database: Callable[[str], str]) -> AsyncIterator[
     data = generate("outdoor", seed=42, now=now, customers=500, orders=2000)
     engine = create_engine(make_database("chargeresolve_agents_tools_test"))
     load(engine, plant(data, random.Random(42), now))
-    app = create_app(Settings(mcp_tokens={MERCHANT: "token"}, issuer_noise=0), engine)
+    app = create_app(
+        Settings(
+            mcp_tokens={MERCHANT: "token"},
+            issuer_noise=0,
+            issuer_delay_s=0,
+            second_round_reason_codes=[],
+        ),
+        engine,
+    )
     async with (
         app.router.lifespan_context(app),
         httpx2.AsyncClient(

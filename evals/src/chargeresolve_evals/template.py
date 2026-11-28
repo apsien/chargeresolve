@@ -32,7 +32,8 @@ def template_evidence(order: Json) -> Json:
 
 
 async def respond(store: ToolCaller, processor: ToolCaller, dispute_id: str, order_id: str) -> str:
-    """Submits the template for the dispute; returns the issuer's decision."""
+    """Submits the template for the dispute; returns its status (under_review until the
+    issuer has decided: the decision is read from the processor's records)."""
     order = await store.call("get_order", {"order_id": order_id})
     result = await processor.call(
         "submit_evidence",

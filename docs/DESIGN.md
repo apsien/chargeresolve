@@ -961,7 +961,7 @@ flowchart TD
 5. **The decision resumes the round,** as the activity `resume_round` (section 6.6). If the analyst dropped the run, the workflow starts a new run of the same round (back to 3).
 6. **If the deadline passes** before a decision, the run is settled as expired, and the dispute is lost.
 7. **After a submission,** the workflow waits for the issuer, checking the dispute's status at the processor on a timer, for as long as it takes, often weeks.
-8. **A second round** starts if the dispute is lost and the processor allows another response.
+8. **A second round** starts if the dispute is lost and the processor allows another response: the simulated processor reopens a lost first round of the reason codes where networks allow it (product not received and credit not processed in the sample), with a new deadline. The second round's submission has its own idempotency key (`<dispute_id>:round-2`); Stripe has no second rounds.
 9. **When the dispute closes,** its checkpoints are deleted (section 10.4).
 
 If an activity fails, Temporal retries it. If the worker restarts, the workflow continues from where it was.
@@ -1062,7 +1062,7 @@ sequenceDiagram
 5. The submit step checks ChargeResolve's records for another run of this round that already submitted, or whose answer is still empty (section 4.4, layer 2).
 6. It asks the processor whether a submission with this key already exists (layer 3).
 7. It submits the response, with the round's idempotency key and the sources' labels.
-8. The processor records the submission, marks the dispute `under_review`, and the simulated issuer decides at once; a real one decides later.
+8. The processor records the submission and marks the dispute `under_review`. The issuer decides later: a real one in weeks, the simulated one after a set time (2 minutes locally), when the dispute's workflow finds the decision (section 6.3).
 9. The graph returns the processor's answer.
 10. `resume_round` fills in the answer in `decisions`, and marks the run `submitted`, with its outcome if known.
 

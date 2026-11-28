@@ -50,7 +50,6 @@ from chargeresolve_policy.facts import facts as policy_facts
 from chargeresolve_policy.rules import Policy, PolicyDecision, evaluate
 
 Json = dict[str, Any]
-ROUND = 1  # second rounds arrive with step 4
 Action = Literal["approve", "edit", "drop", "accept", "fight"]
 CALLS_PROCESSOR = ("approve", "edit", "accept")
 STALE = timedelta(minutes=15)  # a run with no step for this long, or a call with no answer
@@ -111,6 +110,7 @@ class Rounds:
         """`policy` is the merchant's (none: every decision is a person's); `server` names
         its processor, a fact the policy may use."""
         self._engine, self._processor, self._tenant_id = engine, systems.processor, tenant_id
+        self._checkpointer = checkpointer
         self._policy, self._server = policy, server
         self._text_limit = systems.text_limit
         self._graph = graph.build(systems, checkpointer, self._before_submit)
@@ -136,6 +136,7 @@ class Rounds:
                         f"{dispute_id}: the last submission's fate is unknown; "
                         f"it can be settled after {after}",
                     )
+            round_ = int(dispute.get("round", 1))  # 2 once the processor reopened it
             if dispute.get("closed_by") == "deadline":
                 raise RoundRefused("deadline_passed", f"{dispute_id}: the deadline has passed")
             if dispute["status"] != "needs_response":
@@ -145,20 +146,22 @@ class Rounds:
             for run in runs:
                 if run.status in ("running", "awaiting_approval"):
                     raise RoundRefused(run.status, f"{run.thread_id} is {run.status}")
-                if run.round == ROUND and run.status == "submitted":
+                if run.round == round_ and run.status == "submitted":
                     raise RoundRefused("already_submitted", f"{run.thread_id} was submitted")
             number = max((run.run for run in runs), default=0) + 1
             thread_id = f"{self._tenant_id}:{dispute_id}:run-{number}"
             fight = self._ask("fight", dispute, now)
             if fight is not None and fight.outcome == "deny":
-                await self._record_policy_accept(conn, dispute_id, thread_id, number, fight, now)
+                await self._record_policy_accept(
+                    conn, dispute_id, thread_id, round_, number, fight, now
+                )
             else:
                 await conn.execute(
                     insert(DisputeRun).values(
                         thread_id=thread_id,
                         tenant_id=self._tenant_id,
                         dispute_id=dispute_id,
-                        round=ROUND,
+                        round=round_,
                         run=number,
                         status="running",
                         status_changed_at=now,
@@ -166,7 +169,7 @@ class Rounds:
                     )
                 )
         if fight is not None and fight.outcome == "deny":  # recorded: now the processor
-            return await self._accept_by_policy(dispute, thread_id, number, fight)
+            return await self._accept_by_policy(dispute, thread_id, round_, number, fight)
         config = _config(thread_id)
         attributes = {
             "langfuse.observation.type": "chain",
@@ -174,11 +177,11 @@ class Rounds:
             "langfuse.trace.metadata.tenant": self._tenant_id,
             "dispute_id": dispute_id,
             "reason_code": dispute["reason_code"],
-            "round": ROUND,
+            "round": round_,
             "run": number,
         }
         with telemetry.TRACER.start_as_current_span("round", attributes=attributes):
-            start = {"dispute_id": dispute_id, "round": ROUND, "trace": telemetry.carrier()}
+            start = {"dispute_id": dispute_id, "round": round_, "trace": telemetry.carrier()}
             try:
                 await self._drive(start, thread_id)
             except Exception:
@@ -194,9 +197,15 @@ class Rounds:
                 view = await self.resume_round(thread_id, "approve", by=submit.rule)
                 return dataclasses.replace(view, policy=_said("submit", submit))
             return RunView(
-                dispute_id, thread_id, ROUND, number, status, values, policy=_said("submit", submit)
+                dispute_id,
+                thread_id,
+                round_,
+                number,
+                status,
+                values,
+                policy=_said("submit", submit),
             )
-        return RunView(dispute_id, thread_id, ROUND, number, status, values)
+        return RunView(dispute_id, thread_id, round_, number, status, values)
 
     async def awaiting(self, dispute_id: str) -> str | None:
         """The thread of the dispute's run awaiting approval, if there is one."""
@@ -242,21 +251,42 @@ class Rounds:
         )
 
     async def record_outcome(self, dispute: Json) -> str | None:
-        """The issuer's decision, once the processor shows it, recorded on the dispute's
-        submitted run that has none yet; returns it, or none while the issuer decides."""
+        """The issuer's decisions, once the processor shows them, recorded on the dispute's
+        submitted runs that have none yet: an earlier round's was lost (the processor
+        reopened the dispute for another), the current round's is the dispute's status.
+        Returns the current round's, or none while the issuer decides."""
+        round_ = int(dispute.get("round", 1))
         outcome = _outcome(dispute)
-        if outcome is None:
-            return None
+        submitted = (
+            update(DisputeRun)
+            .where(DisputeRun.tenant_id == self._tenant_id)
+            .where(DisputeRun.dispute_id == dispute["dispute_id"])
+            .where(DisputeRun.status == "submitted")
+            .where(DisputeRun.outcome.is_(None))
+        )
         async with self._engine.begin() as conn:
-            await conn.execute(
-                update(DisputeRun)
-                .where(DisputeRun.tenant_id == self._tenant_id)
-                .where(DisputeRun.dispute_id == dispute["dispute_id"])
-                .where(DisputeRun.status == "submitted")
-                .where(DisputeRun.outcome.is_(None))
-                .values(outcome=outcome)
-            )
+            await conn.execute(submitted.where(DisputeRun.round < round_).values(outcome="lost"))
+            if outcome is not None:
+                await conn.execute(
+                    submitted.where(DisputeRun.round == round_).values(outcome=outcome)
+                )
         return outcome
+
+    async def forget(self, dispute_id: str) -> int:
+        """Deletes the checkpoints of the dispute's runs, once it has closed (DESIGN.md
+        section 10.4); the runs and their decisions stay. Returns how many runs had them."""
+        async with self._engine.connect() as conn:
+            threads = (
+                await conn.scalars(
+                    select(DisputeRun.thread_id)
+                    .where(DisputeRun.tenant_id == self._tenant_id)
+                    .where(DisputeRun.dispute_id == dispute_id)
+                )
+            ).all()
+        if self._checkpointer is not None:
+            for thread_id in threads:
+                await self._checkpointer.adelete_thread(thread_id)
+        return len(threads)
 
     async def resume_round(
         self,
@@ -411,6 +441,7 @@ class Rounds:
         conn: AsyncConnection,
         dispute_id: str,
         thread_id: str,
+        round_: int,
         number: int,
         decided: PolicyDecision,
         now: datetime,
@@ -423,7 +454,7 @@ class Rounds:
                 thread_id=thread_id,
                 tenant_id=self._tenant_id,
                 dispute_id=dispute_id,
-                round=ROUND,
+                round=round_,
                 run=number,
                 status="running",
                 status_changed_at=now,
@@ -439,13 +470,13 @@ class Rounds:
                 decided_at=now,
                 waited_s=0,
                 reason=decided.reason,
-                idempotency_key=graph.idempotency_key(dispute_id, ROUND),
+                idempotency_key=graph.idempotency_key(dispute_id, round_),
                 answer=None,
             )
         )
 
     async def _accept_by_policy(
-        self, dispute: Json, thread_id: str, number: int, decided: PolicyDecision
+        self, dispute: Json, thread_id: str, round_: int, number: int, decided: PolicyDecision
     ) -> RunView:
         """Accepts the dispute at the processor, once, before any agent runs."""
         dispute_id = dispute["dispute_id"]
@@ -466,12 +497,14 @@ class Rounds:
                     await self._answer(conn, thread_id, "answered", refused)
                     await self._set(thread_id, "failed", decided=True, conn=conn)
                 state = {"dispute": dispute, "submission": refused}
-                return RunView(dispute_id, thread_id, ROUND, number, "failed", state, policy=said)
+                return RunView(dispute_id, thread_id, round_, number, "failed", state, policy=said)
         async with self._engine.begin() as conn:
             await self._answer(conn, thread_id, "answered", answer)
             await self._set(thread_id, "accepted", outcome="lost", decided=True, conn=conn)
         state = {"dispute": dispute, "submission": answer}
-        return RunView(dispute_id, thread_id, ROUND, number, "accepted", state, "lost", policy=said)
+        return RunView(
+            dispute_id, thread_id, round_, number, "accepted", state, "lost", policy=said
+        )
 
     # Settling.
 

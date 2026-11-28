@@ -1,9 +1,12 @@
 """The simulated payment processor's API: a merchant's charges and disputes, submitting
-evidence for a dispute (decided at once by the simple issuer), and accepting one.
+evidence for a dispute (decided by the simple issuer), and accepting one.
 
-Statuses are Stripe's: needs_response, under_review, won, lost. A submission passes through
-under_review and is decided at once. Accepting makes a dispute lost, closed by the merchant;
-a dispute past its deadline with no response reads as lost, closed by the deadline.
+Statuses are Stripe's: needs_response, under_review, won, lost. A submission is under_review
+until the issuer's review time has passed (ISSUER_DELAY_S), then won or lost. A lost first
+round of a reason code that allows it (SECOND_ROUND_REASON_CODES) is reopened instead:
+needs_response again, round 2, with a new deadline. Accepting makes a dispute lost, closed by
+the merchant; a dispute past its deadline with no response reads as lost, closed by the
+deadline.
 
 Modelled on processors' dispute APIs: a dispute has a reason code and a deadline for
 evidence; evidence is a set of named fields, each text with the sources it rests on; it can
@@ -14,7 +17,7 @@ import contextlib
 import hashlib
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -80,14 +83,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         if created_since is not None:
             query = query.where(d.c.created_at >= created_since)
         now = datetime.now(UTC)
-        with engine.connect() as conn:
+        with engine.begin() as conn:
             rows = conn.execute(query).mappings().all()
-            return {"disputes": [_dispute(conn, row, now) for row in rows]}
+            advanced = [_advance(conn, row, settings, now) for row in rows]
+            return {"disputes": [_dispute(conn, row, now) for row in advanced]}
 
     @app.get("/merchants/{merchant}/disputes/{dispute_id}")
     def get_dispute(merchant: str, dispute_id: str) -> Json:
-        with engine.connect() as conn:
-            return _dispute(conn, _find_dispute(conn, merchant, dispute_id), datetime.now(UTC))
+        now = datetime.now(UTC)
+        with engine.begin() as conn:
+            row = _advance(conn, _find_dispute(conn, merchant, dispute_id), settings, now)
+            return _dispute(conn, row, now)
 
     @app.get("/merchants/{merchant}/charges/{charge_id}")
     def get_charge(merchant: str, charge_id: str) -> Json:
@@ -143,6 +149,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         now = datetime.now(UTC)
         with engine.begin() as conn:
             dispute = _find_dispute(conn, merchant, dispute_id, for_update=True)
+            dispute = _advance(conn, dispute, settings, now)
             by_key = (
                 conn.execute(
                     select(s).where(
@@ -162,7 +169,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                         "idempotency_key_reused", "This key was used for different evidence."
                     )
                 return _dispute(conn, dispute, now)
-            if _submission(conn, dispute_id) is not None:
+            if _submission(conn, dispute_id, dispute["round"]) is not None:
                 raise Refused("already_submitted", "Evidence was already submitted.")
             _refuse_unless_open(dispute, now)
             rule = conn.execute(select(p.c.rule).where(p.c.dispute_id == dispute_id)).scalar_one()
@@ -174,6 +181,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                     merchant=merchant,
                     idempotency_key=idempotency_key,
                     dispute_id=dispute_id,
+                    round=dispute["round"],
                     evidence_hash=evidence_hash,
                     evidence=evidence,
                     decision_by_rules=by_rules,
@@ -181,14 +189,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                     submitted_at=now,
                 )
             )
-            # under_review, then decided at once by the simulated issuer.
+            # under_review until the issuer's review time has passed (none: decided at once).
             conn.execute(d.update().where(d.c.id == dispute_id).values(status="under_review"))
-            conn.execute(
-                d.update()
-                .where(d.c.id == dispute_id)
-                .values(status=outcome, closed_by="issuer", decided_at=now)
-            )
-            return _dispute(conn, _find_dispute(conn, merchant, dispute_id), now)
+            row = _find_dispute(conn, merchant, dispute_id)
+            return _dispute(conn, _advance(conn, row, settings, now), now)
 
     @app.post("/merchants/{merchant}/disputes/{dispute_id}/accept")
     def accept_dispute(merchant: str, dispute_id: str) -> Json:
@@ -198,6 +202,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         now = datetime.now(UTC)
         with engine.begin() as conn:
             dispute = _find_dispute(conn, merchant, dispute_id, for_update=True)
+            dispute = _advance(conn, dispute, settings, now)
             _, closed_by = _status(dispute, now)
             if closed_by == "merchant":
                 return _dispute(conn, dispute, now)
@@ -238,16 +243,49 @@ def _refuse_unless_open(row: Any, now: datetime) -> None:
         raise Refused("not_open", f"The dispute is {row['status']}.")
 
 
-def _submission(conn: Any, dispute_id: str) -> Any:
+def _advance(conn: Any, row: Any, settings: Settings, now: datetime) -> Any:
+    """The dispute once the issuer has decided its round's submission, when the review time
+    has passed: won or lost, or, for a lost first round its reason code allows, reopened as
+    round 2 with a new deadline. Recorded, so it reads the same from then on."""
+    if row["status"] != "under_review":
+        return row
+    submitted = _submission(conn, row["id"], row["round"])
+    decided_at = submitted["submitted_at"] + timedelta(seconds=settings.issuer_delay_s)
+    if now < decided_at:
+        return row
+    reopen = (
+        submitted["decision"] == "lost"
+        and row["round"] == 1
+        and row["reason_code"] in settings.second_round_reason_codes
+    )
+    values: Json = (
+        {
+            "round": 2,
+            "status": "needs_response",
+            "closed_by": None,
+            "evidence_due_by": decided_at + timedelta(days=settings.second_round_days),
+        }
+        if reopen
+        else {"status": submitted["decision"], "closed_by": "issuer", "decided_at": decided_at}
+    )
+    d = schema.disputes
+    conn.execute(d.update().where(d.c.id == row["id"]).values(**values))
+    return _find_dispute(conn, row["merchant"], row["id"])
+
+
+def _submission(conn: Any, dispute_id: str, round_: int) -> Any:
+    """The submission for the dispute's round, if any."""
     s = schema.submissions
-    return conn.execute(select(s).where(s.c.dispute_id == dispute_id)).mappings().first()
+    query = select(s).where(s.c.dispute_id == dispute_id, s.c.round == round_)
+    return conn.execute(query).mappings().first()
 
 
 def _dispute(conn: Any, row: Any, now: datetime) -> Json:
     status, closed_by = _status(row, now)
-    submitted = _submission(conn, row["id"])
+    submitted = _submission(conn, row["id"], row["round"])
     return {
         "id": row["id"],
+        "round": row["round"],
         "charge_id": row["charge_id"],
         "order_id": row["order_id"],
         "amount_cents": row["amount_cents"],

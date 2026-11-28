@@ -10,14 +10,20 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import ToolRefused
 from chargeresolve_agents import intake
 from chargeresolve_agents.rounds import CALLS_PROCESSOR, RoundRefused, RunView
 from chargeresolve_agents.wiring import Wired
-from chargeresolve_agents.workflow import REFUSED, Decide, Ran
+from chargeresolve_agents.workflow import REFUSED, Checked, Decide, Ran
 from chargeresolve_domain.errors import ModelRefused
 
 log = logging.getLogger(__name__)
+# Reminders sent while a run awaits approval, by merchant and hours before the deadline
+# (chargeresolve_reminders_total in Prometheus), for step 6's alerts and console.
+REMINDERS = telemetry.METER.create_counter(
+    "chargeresolve.reminders", description="Reminders that a run awaits approval"
+)
 
 
 class DisputeActivities:
@@ -82,15 +88,43 @@ class DisputeActivities:
         return Ran(run.thread_id, run.status, run.outcome, pending=pending)
 
     @activity.defn(name="check")
-    async def check(self, merchant: str, dispute_id: str) -> str | None:
-        """The issuer's decision, recorded when the processor shows it; none until then."""
+    async def check(self, merchant: str, dispute_id: str) -> Checked:
+        """The dispute's round at the processor, and the issuer's decision on it once made,
+        recorded (an earlier round's as lost)."""
         w = self._merchants[merchant]
         with _refusals():
             dispute = await w.systems.processor.call("get_dispute", {"dispute_id": dispute_id})
-        return await w.rounds.record_outcome(dispute)
+        outcome = await w.rounds.record_outcome(dispute)
+        return Checked(int(dispute.get("round", 1)), outcome)
+
+    @activity.defn(name="remind")
+    async def remind(self, merchant: str, dispute_id: str, thread_id: str, hours: int) -> None:
+        """A reminder that the run awaits approval, `hours` before the deadline: a log line
+        and a metric, until the console and alerts show them (step 6)."""
+        log.warning(
+            "Reminder: %s awaits approval; %s's deadline is in %d hours",
+            thread_id,
+            dispute_id,
+            hours,
+        )
+        REMINDERS.add(1, {"tenant": merchant, "hours_before": str(hours)})
+
+    @activity.defn(name="forget")
+    async def forget(self, merchant: str, dispute_id: str) -> None:
+        """Deletes the closed dispute's checkpoints; its runs and decisions stay."""
+        runs = await self._merchants[merchant].rounds.forget(dispute_id)
+        log.info("Deleted the checkpoints of %s (runs: %d)", dispute_id, runs)
 
     def all(self) -> list[Callable[..., Any]]:
-        return [self.poll, self.start_round, self.resume_round, self.settle, self.check]
+        return [
+            self.poll,
+            self.start_round,
+            self.resume_round,
+            self.settle,
+            self.check,
+            self.remind,
+            self.forget,
+        ]
 
 
 @contextmanager
@@ -115,4 +149,5 @@ def _ran(view: RunView) -> Ran:
         view.outcome,
         dispute.get("evidence_due_by"),
         list(view.warnings),
+        round=view.round,
     )

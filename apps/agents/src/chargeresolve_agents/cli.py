@@ -154,7 +154,14 @@ async def decide(
             if isinstance(cause, ApplicationError) and cause.type == REFUSED and cause.details:
                 raise RoundRefused(str(cause.details[0]), cause.message) from None
             sys.exit(f"{handle.id}: {getattr(cause, 'message', None) or cause}")
-        view = dataclasses.replace(await w.rounds.view(ran.thread_id), warnings=tuple(ran.warnings))
+        if ran.status in ("awaiting_approval", "failed"):  # the draft, or why it failed
+            view = dataclasses.replace(
+                await w.rounds.view(ran.thread_id), warnings=tuple(ran.warnings)
+            )
+        else:  # finished: the closing workflow may have deleted its checkpoints already
+            number = int(ran.thread_id.rsplit("-", 1)[1])  # <merchant>:<dispute>:run-<n>
+            view = RunView(dispute, ran.thread_id, ran.round, number, ran.status, {}, ran.outcome)
+            view = dataclasses.replace(view, warnings=tuple(ran.warnings))
     else:
         view = await w.rounds.resume_round(
             thread_id,
@@ -197,7 +204,11 @@ def _phase(state: State) -> str:
     run = state.thread_id or ""
     if state.phase == "awaiting_decision" and state.deadline:
         due = {"evidence_due_by": state.deadline}
-        return f"waiting for a decision on {run}, by {_deadline(due)} ({_time_left(due)} left)"
+        waiting = f"waiting for a decision on {run}, by {_deadline(due)} ({_time_left(due)} left)"
+        if state.reminder:
+            at = datetime.fromisoformat(state.reminder).astimezone().strftime("%Y-%m-%d %H:%M")
+            waiting += f"; next reminder {at} ({state.reminder_hours}h before)"
+        return waiting
     if state.phase == "awaiting_issuer":
         return f"waiting for the issuer to decide on {run}'s submission"
     if state.phase == "deciding":

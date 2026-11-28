@@ -20,6 +20,7 @@ from chargeresolve_agents.workflow import (
     DECIDE,
     REFUSED,
     STATE,
+    Checked,
     Decide,
     DisputeInput,
     Ran,
@@ -33,7 +34,7 @@ from chargeresolve_worker.workflows import SETTLE_WAIT, DisputeWorkflow, IntakeW
 pytestmark = [pytest.mark.anyio, pytest.mark.timeout(60, method="thread")]
 
 MERCHANT = "larkfield-outdoor"
-Answer = Ran | str | None | Exception
+Answer = Ran | Checked | str | None | Exception
 
 
 @pytest.fixture(scope="module")
@@ -96,13 +97,30 @@ class Steps:
         return result
 
     @activity.defn(name="check")
-    async def check(self, merchant: str, dispute: str) -> str | None:
+    async def check(self, merchant: str, dispute: str) -> Checked:
+        """An outcome (or none) is round 1's; a Checked is as given."""
         self.calls.append(("check", dispute))
-        result: str | None = self._next(self.checks)
-        return result
+        result = self._next(self.checks)
+        return result if isinstance(result, Checked) else Checked(1, result)
+
+    @activity.defn(name="remind")
+    async def remind(self, merchant: str, dispute: str, thread_id: str, hours: int) -> None:
+        self.calls.append(("remind", thread_id, hours))
+
+    @activity.defn(name="forget")
+    async def forget(self, merchant: str, dispute: str) -> None:
+        self.calls.append(("forget", dispute))
 
     def all(self) -> list[Callable[..., Any]]:
-        return [self.poll, self.start_round, self.resume_round, self.settle, self.check]
+        return [
+            self.poll,
+            self.start_round,
+            self.resume_round,
+            self.settle,
+            self.check,
+            self.remind,
+            self.forget,
+        ]
 
     def called(self, name: str) -> list[tuple[Any, ...]]:
         return [call for call in self.calls if call[0] == name]
@@ -116,8 +134,10 @@ def awaiting(run: int, due: str) -> Ran:
     return Ran(f"{MERCHANT}:dp_0001:run-{run}", "awaiting_approval", deadline=due)
 
 
-def ran(run: int, status: str, outcome: str | None = None, pending: bool = False) -> Ran:
-    return Ran(f"{MERCHANT}:dp_0001:run-{run}", status, outcome, pending=pending)
+def ran(
+    run: int, status: str, outcome: str | None = None, pending: bool = False, round_: int = 1
+) -> Ran:
+    return Ran(f"{MERCHANT}:dp_0001:run-{run}", status, outcome, pending=pending, round=round_)
 
 
 @dataclass
@@ -172,13 +192,13 @@ async def test_one_round_to_submission_and_the_issuers_decision(env: WorkflowEnv
 
 async def test_an_issuer_that_decided_at_once_closes_the_dispute(env: WorkflowEnvironment) -> None:
     due = await deadline(env)
-    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "submitted", "lost")])
+    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "submitted", "lost")], checks=["lost"])
     async for running in dispute(env, steps):
         await running.phase("awaiting_decision")
         await running.decide("approve")
         result = await running.handle.result()
     assert result.endswith("submitted; the issuer decided: lost")
-    assert steps.called("check") == []
+    assert len(steps.called("check")) == 1  # whether the processor reopened it
 
 
 async def test_a_drop_starts_a_new_run(env: WorkflowEnvironment) -> None:
@@ -203,6 +223,7 @@ async def test_fight_returns_to_approval_on_the_same_run(env: WorkflowEnvironmen
     steps = Steps(
         starts=[awaiting(1, due)],
         resumes=[awaiting(1, due), ran(1, "submitted", "won")],
+        checks=["won"],
     )
     async for running in dispute(env, steps):
         await running.phase("awaiting_decision")
@@ -287,6 +308,7 @@ async def test_a_retried_start_runs_the_round(env: WorkflowEnvironment) -> None:
     steps = Steps(
         starts=[RuntimeError("the gateway is down"), awaiting(1, due)],
         resumes=[ran(1, "submitted", "won")],
+        checks=["won"],
     )
     async for running in dispute(env, steps):
         await env.sleep(timedelta(seconds=31))  # the retry's wait, skipped
@@ -342,6 +364,7 @@ async def test_a_resume_that_never_reached_the_processor_starts_a_new_run(
         starts=[awaiting(1, due), awaiting(2, due)],
         resumes=[RuntimeError("the worker stopped"), ran(2, "submitted", "won")],
         settles=[ran(1, "failed")],
+        checks=["won"],
     )
     async for running in dispute(env, steps):
         await running.phase("awaiting_decision")
@@ -353,6 +376,76 @@ async def test_a_resume_that_never_reached_the_processor_starts_a_new_run(
         assert state.thread_id == f"{MERCHANT}:dp_0001:run-2"
         await running.decide("approve")
         assert (await running.handle.result()).endswith("won")
+
+
+async def test_reminders_come_72_24_and_4_hours_before_the_deadline(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env, days=3.5)
+    steps = Steps(starts=[awaiting(1, due)], settles=[ran(1, "expired")])
+    async for running in dispute(env, steps):
+        state = await running.phase("awaiting_decision")
+        assert state.reminder_hours == 72
+        assert state.reminder == (datetime.fromisoformat(due) - timedelta(hours=72)).isoformat()
+        result = await running.handle.result()  # three and a half days skipped
+    assert result == f"{MERCHANT}:dp_0001:run-1: expired"
+    run_1 = f"{MERCHANT}:dp_0001:run-1"
+    assert steps.called("remind") == [("remind", run_1, h) for h in (72, 24, 4)]
+    assert [c[0] for c in steps.calls][-3:] == ["remind", "settle", "forget"]
+
+
+async def test_only_the_reminders_still_ahead_come(env: WorkflowEnvironment) -> None:
+    due = await deadline(env, days=0.5)  # 12 hours
+    steps = Steps(starts=[awaiting(1, due)], resumes=[ran(1, "accepted", "lost")])
+    async for running in dispute(env, steps):
+        assert (await running.phase("awaiting_decision")).reminder_hours == 4
+        await env.sleep(timedelta(hours=9))  # past the 4 hours' reminder
+        state = await running.phase("awaiting_decision")
+        assert (state.reminder, state.reminder_hours) == (None, None)
+        await running.decide("accept")
+        assert (await running.handle.result()).endswith("accepted")
+    assert [c[2] for c in steps.called("remind")] == [4]
+
+
+async def test_a_loss_the_processor_reopens_gets_a_second_round(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    second = Ran(f"{MERCHANT}:dp_0001:run-2", "awaiting_approval", deadline=due, round=2)
+    steps = Steps(
+        starts=[awaiting(1, due), second],
+        resumes=[ran(1, "submitted"), ran(2, "submitted", round_=2)],
+        checks=[Checked(2), Checked(2, "won")],
+    )
+    async for running in dispute(env, steps):
+        await running.phase("awaiting_decision")
+        await running.decide("approve")
+        state = await running.phase("awaiting_decision")  # the next round's run
+        assert state.thread_id == f"{MERCHANT}:dp_0001:run-2"
+        await running.decide("approve")
+        result = await running.handle.result()
+    assert result == f"{MERCHANT}:dp_0001:run-2: submitted; the issuer decided: won"
+    assert len(steps.called("start_round")) == 2
+    assert steps.called("forget") == [("forget", "dp_0001")]  # once, when it closed
+
+
+@pytest.mark.parametrize(
+    ("start", "forgotten"),
+    [
+        (ran(1, "accepted", "lost"), True),  # accepted by policy
+        (refused("not_open", "dp_0001 is won"), True),
+        (refused("deadline_passed", "the deadline has passed"), True),
+        (ran(1, "failed"), False),  # the round ended without a draft; the dispute is open
+        (ApplicationError("over budget", type="ModelRefused", non_retryable=True), False),
+    ],
+)
+async def test_checkpoints_are_deleted_only_when_the_dispute_is_closed(
+    env: WorkflowEnvironment, start: Answer, forgotten: bool
+) -> None:
+    steps = Steps(starts=[start])
+    async for running in dispute(env, steps):
+        await running.handle.result()
+    assert bool(steps.called("forget")) is forgotten
 
 
 async def test_intake_starts_a_workflow_per_new_dispute_never_two_at_once(
