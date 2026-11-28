@@ -61,6 +61,20 @@ services:
     depends_on:
       - temporal
 
+  # Sign-in for the console (http://localhost:8181; admin console: admin / admin, local
+  # only): the realm `chargeresolve`, with its users, groups, and clients, imported from
+  # keycloak/chargeresolve-realm.json at start.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    ports:
+      - "8181:8080"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+
   # The services' telemetry: the model calls' spans go to Langfuse (otel-collector/config.yaml).
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0

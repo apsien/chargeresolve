@@ -35,7 +35,6 @@ services `make run-*` starts.
 
 import argparse
 import asyncio
-import dataclasses
 import getpass
 import json
 import os
@@ -46,17 +45,15 @@ from pathlib import Path
 from typing import Any
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle
-from temporalio.client import WorkflowUpdateFailedError as UpdateFailed
-from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
 import chargeresolve_telemetry as telemetry
 from chargeresolve_adapters.mcp import ToolRefused
-from chargeresolve_agents import intake
+from chargeresolve_agents import deciding, intake
 from chargeresolve_agents.rounds import RoundRefused, RunView, deadline
 from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
-from chargeresolve_agents.workflow import DECIDE, REFUSED, STATE, Decide, Ran, State, dispute_id
+from chargeresolve_agents.workflow import STATE, State, dispute_id
 from chargeresolve_domain.errors import ModelRefused, UpstreamError
 
 COLLECTOR = ("localhost", 4328)
@@ -128,48 +125,18 @@ async def decide(
     by: str,
     reason: str | None,
 ) -> None:
-    thread_id = await w.rounds.awaiting(dispute)
-    if thread_id is None:
-        latest = await w.rounds.latest(dispute)
-        if latest is not None and latest.status in ("submitted", "accepted"):
-            print(f"{dispute}: already {latest.status} ({latest.thread_id}, {latest.outcome})")
-        else:
-            print(f"{dispute}: no run awaiting approval")
-        sys.exit(1)
-    fields: dict[str, Json] | None = None
-    if action == "edit":
-        if file is None:
-            sys.exit("edit needs --file <fields.json>")
-        fields = json.loads(file.read_text())
-        _check_fields(w, fields)
-    handle = await _workflow(settings, dispute)
-    if handle is not None and await _running(handle):
-        print(f"Sent to the workflow {handle.id}")
-        try:
-            ran = await handle.execute_update(
-                DECIDE, Decide(action, by, reason, fields), result_type=Ran
-            )
-        except UpdateFailed as exc:
-            cause = exc.cause
-            if isinstance(cause, ApplicationError) and cause.type == REFUSED and cause.details:
-                raise RoundRefused(str(cause.details[0]), cause.message) from None
-            sys.exit(f"{handle.id}: {getattr(cause, 'message', None) or cause}")
-        if ran.status in ("awaiting_approval", "failed"):  # the draft, or why it failed
-            view = dataclasses.replace(
-                await w.rounds.view(ran.thread_id), warnings=tuple(ran.warnings)
-            )
-        else:  # finished: the closing workflow may have deleted its checkpoints already
-            number = int(ran.thread_id.rsplit("-", 1)[1])  # <merchant>:<dispute>:run-<n>
-            view = RunView(dispute, ran.thread_id, ran.round, number, ran.status, {}, ran.outcome)
-            view = dataclasses.replace(view, warnings=tuple(ran.warnings))
-    else:
-        view = await w.rounds.resume_round(
-            thread_id,
-            action,  # type: ignore[arg-type]
-            fields,
-            by=by,
-            reason=reason,
+    if action == "edit" and file is None:
+        sys.exit("edit needs --file <fields.json>")
+    fields: dict[str, Json] | None = json.loads(file.read_text()) if file else None
+    client = await deciding.temporal(settings.temporal_address)
+    if client is not None and await deciding.running(client, settings.merchant, dispute):
+        print(f"Sent to the workflow {dispute_id(settings.merchant, dispute)}")
+    try:
+        view = await deciding.decide(
+            w, client, settings.merchant, dispute, action, fields, by, reason
         )
+    except deciding.WorkflowFailed as exc:
+        sys.exit(str(exc))
     for warning in view.warnings:
         print(f"warning: {warning}")
     if view.status == "awaiting_approval":
@@ -227,15 +194,6 @@ async def _workflow(settings: Settings, dispute: str) -> WorkflowHandle[Any, Any
         return None
     client = await Client.connect(settings.temporal_address)
     return client.get_workflow_handle(dispute_id(settings.merchant, dispute))
-
-
-async def _running(handle: WorkflowHandle[Any, Any]) -> bool:
-    try:
-        return (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
-    except RPCError as exc:
-        if exc.status == RPCStatusCode.NOT_FOUND:
-            return False
-        raise
 
 
 def _show_result(view: RunView) -> None:
@@ -339,17 +297,6 @@ def _time_left(dispute: Json) -> str:
     days, rest = divmod(seconds, 86_400)
     hours, rest = divmod(rest, 3_600)
     return f"{days}d {hours}h" if days else f"{hours}h {rest // 60}m"
-
-
-def _check_fields(w: Wired, fields: Json) -> None:
-    schema = w.systems.processor.pins["submit_evidence"]["inputSchema"]
-    allowed = set(schema["$defs"]["Evidence"]["properties"])
-    unknown = sorted(set(fields) - allowed)
-    if unknown:
-        sys.exit(f"Not evidence fields: {unknown}; they are {sorted(allowed)}")
-    for name, field in fields.items():
-        if not isinstance(field, dict) or "text" not in field:
-            sys.exit(f"{name}: needs {{'text': ..., 'sources': [...]}}")
 
 
 def _collector_running() -> bool:

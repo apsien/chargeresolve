@@ -94,7 +94,11 @@ ChargeResolve handles the common case well rather than every case. These are lef
 ```mermaid
 flowchart LR
     analyst(["Analyst"]) --> console["Console"]
-    console --> temporal["Temporal"]
+    console --> keycloak["Keycloak: sign-in"]
+    console --> api["Console API"]
+    api --> keycloak
+    api --> temporal["Temporal"]
+    api --> pg
     temporal --> worker["Worker: workflows and activities"]
     worker --> roundgraph["Round graph and agents"]
     roundgraph --> gateway["Model gateway"]
@@ -141,6 +145,8 @@ Each box in the diagram is one of these components. The packages are in this rep
 | Component | Package | Port | What it does |
 |---|---|---|---|
 | Console | `apps/web` | | The analysts' web app: the queue of disputes, the review page showing the draft and its evidence, and the decision. Analysts sign in, and roles decide who may approve |
+| Console API | `apps/api`, `chargeresolve_api` | 8107 | The console's only backend: the queue, a run's review and the choices it offers, decisions, and the supervisors' dashboard figures. It checks each request's sign-in token and the user's role and merchants (section 10.8), and decides through the same functions as the command line (`chargeresolve_agents.deciding`): through the dispute's workflow when it has one, under the signed-in user's name |
+| Keycloak | (service) | 8181 | Signs analysts in: the realm `chargeresolve`, its users, their roles and merchants as groups, and the console's client (section 10.8) |
 | Temporal | (service) | | Runs each dispute's workflow durably (section 2.4) |
 | Worker | `apps/worker` | | A long-running process that runs Temporal's workflows and activities: intake, a dispute's lifetime, rounds, and settling (section 2.4) |
 | Agents | `apps/agents`, `chargeresolve_agents` | | The round graph, the agents, the rules, and the functions that start and resume a round. Also a command line, `chargeresolve`, with the same actions as the console |
@@ -1268,3 +1274,11 @@ The design keeps an audit trail: for every dispute, a record of what the agents 
 4. **Masked.** Text that may quote a customer, such as the recommendation's reason and the edit warnings, is kept masked (section 10.4).
 
 When a dispute closes, its checkpoints are deleted (section 10.4), so the full state of each step is gone. The `decisions` row keeps what the analyst was shown, what was decided, and what was sent; the trace keeps the steps, for its retention period. Who opened or viewed a dispute in the console isn't recorded.
+
+### 10.8 Access
+
+- **Signing in.** Analysts sign in to the console through Keycloak (OpenID Connect). The console holds only the user's tokens; every request to the console API carries the access token, which the API checks against Keycloak's published keys: its signature, issuer, audience (`chargeresolve-api`), and expiry.
+- **Roles,** from the user's groups in the token: `/roles/analyst` sees a merchant's queue and reviews, and decides; `/roles/supervisor` also sees the dashboard. A user with neither has no access.
+- **Merchants,** from the groups `/merchants/<merchant id>`: a user sees and decides only the disputes of the merchants they're in; any other merchant's endpoints answer 403.
+- **Who decided.** A decision is recorded under the signed-in user's name (Keycloak's `preferred_username`), never a name the request carries; the command line's `--by` stays for development and operators.
+- **Locally,** the realm (`infra/compose/keycloak/chargeresolve-realm.json`) has three users, `sam` (analyst, both merchants), `alex` (supervisor, both), and `kim` (analyst, the Stripe merchant only), and a client `chargeresolve-local` that gives tokens for a user's password, for trying the API without the console; it is never part of a deployment.

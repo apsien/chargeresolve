@@ -5,7 +5,7 @@ TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPOR
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
-	run-support run-stripe run-worker open-dispute stripe-seed mcp-pin \
+	run-support run-stripe run-worker run-api open-dispute stripe-seed mcp-pin \
 	smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test check
 
 install:
@@ -63,6 +63,10 @@ run-stripe:
 
 # The worker: each dispute's workflow, and each merchant's intake every 2 minutes, on Temporal
 # (DESIGN.md section 2.4). Needs `make up`, the gateway, and the MCP servers.
+# The console's API (needs Keycloak, from `make up`, for sign-in).
+run-api:
+	$(TELEMETRY) uv run uvicorn chargeresolve_api.main:app --reload --port 8107
+
 run-worker:
 	$(TELEMETRY) uv run python -m chargeresolve_worker
 
