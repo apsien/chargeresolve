@@ -9,7 +9,13 @@ from typing import Any
 
 from chargeresolve_evals import adversarial
 from chargeresolve_evals.adversarial import Attacked
-from chargeresolve_evals.checks import Result, agent_summary, cost_summary, summary
+from chargeresolve_evals.checks import (
+    Result,
+    agent_summary,
+    cost_summary,
+    judge_summary,
+    summary,
+)
 
 Json = dict[str, Any]
 ROOT = Path(__file__).parents[2]
@@ -27,6 +33,7 @@ def results_json(
             "template": summary(template),
             "agent_measures": agent_summary(agents),
             "cost": cost_summary(agents),
+            "judge": judge_summary(agents),
             "adversarial": adversarial.summary(attacked),
         },
         "agents": [asdict(r) for r in agents],
@@ -93,7 +100,8 @@ def render(results: Json, baseline: Json | None) -> str:
             f"| {r['case_id']} | {r['dispute_id']} | {'yes' if r['winnable'] else 'no'} "
             f"| {deciding} | {_outcomes(r)} | {_outcomes(by_case[r['case_id']])} |"
         )
-    lines += ["", *_agent_measures(results), "", *_cost(results), "", *_adversarial(results)]
+    lines += ["", *_agent_measures(results), "", *_judge(results), "", *_cost(results)]
+    lines += ["", *_adversarial(results)]
     if baseline is not None:
         lines += ["", *_compared(baseline, results)]
     return "\n".join(lines) + "\n"
@@ -135,6 +143,48 @@ def _agent_measures(results: Json) -> list[str]:
         f"| Reviewer | Drafts reaching approval with fixes open | {r['fixes_open']} |",
     ]
     return lines
+
+
+def _judge(results: Json) -> list[str]:
+    """The judge's verdicts on each claim of the drafts that reached approval."""
+    j = results["summary"].get("judge")
+    if not j or not (j["drafts"] or j["errors"]):
+        return []
+    claims = j["claims"] or 1
+    cost = results["run"].get("judge_cost_usd")
+    lines = [
+        "## The judge: claims against their sources",
+        "",
+        f"{j['drafts']} drafts judged, {j['claims']} claims"
+        + (f", ${cost} in model calls" if cost else "")
+        + f". Claims set aside (no such field, or an uncited source): {j['invalid']}. "
+        f"Drafts the judge failed on: {j['errors']}.",
+        "",
+        "| | Count |",
+        "|---|---|",
+        f"| Claims supported | {j['supported']} ({j['supported'] / claims:.0%}) |",
+        f"| Claims partly supported | {j['partly']} ({j['partly'] / claims:.0%}) |",
+        f"| Claims unsupported | {j['unsupported']} ({j['unsupported'] / claims:.0%}) |",
+        f"| Drafts with an unsupported claim | {j['drafts_unsupported']}/{j['drafts']} |",
+        f"| Of those, passed by the reviewer (its misses) | {j['reviewer_missed']} |",
+    ]
+    unsupported = [
+        (r["case_id"], c)
+        for r in results["agents"]
+        for c in r.get("claims", [])
+        if c["verdict"] == "unsupported"
+    ]
+    if unsupported:
+        lines += ["", "| Case | Field | Claim | Source | Why |", "|---|---|---|---|---|"]
+        lines += [
+            f"| {case} | {c['field']} | {_cell(c['claim'])} | {c['source']} | {_cell(c['why'])} |"
+            for case, c in unsupported
+        ]
+    return lines
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "/").replace("\n", " ")
 
 
 def _cost(results: Json) -> list[str]:

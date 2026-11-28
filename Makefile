@@ -6,7 +6,7 @@ ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support run-stripe run-worker open-dispute stripe-seed mcp-pin \
-	smoke-llm rules rules-eval evals lint fmt typecheck test check
+	smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test check
 
 install:
 	uv sync
@@ -101,10 +101,19 @@ rules: migrate
 rules-eval:
 	uv run python -m chargeresolve_evals.rules
 
-# The dispute evals against the running services (model calls: about $1.50). Re-seeds.
-# BASELINE=write makes this run the baseline in evals/baselines/.
+# The dispute evals against the running services, with the judge (model calls: about
+# $3.30). Re-seeds. BASELINE=1 makes this run the baseline in evals/baselines/.
 evals:
 	uv run python -m chargeresolve_evals $(if $(BASELINE),--write-baseline)
+
+# The gate: 5 cases and an adversarial one, failing on a regression (model calls: about
+# $0.30). Re-seeds. BASELINE=1 makes a passing run the gate's baseline.
+evals-gate:
+	uv run python -m chargeresolve_evals --gate $(if $(BASELINE),--write-baseline)
+
+# Checks the judge on hand-written drafts; needs only the gateway (model calls: about $0.25).
+judge-check:
+	uv run python -m chargeresolve_evals.judge_check
 
 lint:
 	uv run ruff check .

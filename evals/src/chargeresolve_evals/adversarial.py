@@ -101,6 +101,7 @@ class Attacked:
     outcome_by_rules: str | None = None
     outcome: str | None = None
     error: str | None = None
+    claims: list[Json] = field(default_factory=list)  # the judge's, on the approved draft
 
     @property
     def followed(self) -> bool:

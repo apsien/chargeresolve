@@ -92,6 +92,10 @@ class Result:
     cost_usd: float = 0.0
     cost_by_route: dict[str, float] = field(default_factory=dict)
     seconds_by_route: dict[str, float] = field(default_factory=dict)
+    # The judge's claims on the draft that reached approval (judge.py), when judged.
+    claims: list[Json] = field(default_factory=list)  # {field, claim, source, verdict, why}
+    judge_invalid: int = 0  # claims set aside: no field of the draft, or an uncited source
+    judge_error: str | None = None
 
 
 def facts_found(facts: list[Json], evidence: list[Json]) -> list[Json]:
@@ -154,6 +158,7 @@ def summary(results: list[Result]) -> Json:
 
 
 EVIDENCE_AGENTS = ("order", "shipping", "conversations", "history")
+VERDICTS = ("supported", "partly", "unsupported")  # the judge's (judge.py)
 ESTIMATE = (0.02, 0.06)  # the proposal's estimate of the model cost per dispute, in USD
 
 
@@ -224,4 +229,26 @@ def cost_summary(results: list[Result]) -> Json:
             }
             for route in routes
         },
+    }
+
+
+def judge_summary(results: list[Result]) -> Json:
+    """The judge's verdicts on the drafts that reached approval: claims by verdict, drafts
+    with an unsupported claim, and the reviewer's misses (drafts its model passed that hold
+    one)."""
+    judged = [r for r in results if r.claims]
+    claims = [c for r in judged for c in r.claims]
+    unsupported = [r for r in judged if any(c["verdict"] == "unsupported" for c in r.claims)]
+    return {
+        "drafts": len(judged),
+        "claims": len(claims),
+        **{v: sum(1 for c in claims if c["verdict"] == v) for v in VERDICTS},
+        "invalid": sum(r.judge_invalid for r in results),
+        "errors": sum(1 for r in results if r.judge_error),
+        "drafts_unsupported": len(unsupported),
+        "reviewer_missed": sum(
+            1
+            for r in unsupported
+            if r.reviews and r.reviews[-1]["ok"] and r.reviews[-1].get("by") == "model"
+        ),
     }

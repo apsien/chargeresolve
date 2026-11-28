@@ -1,0 +1,62 @@
+# Hand-written drafts for checking the judge (make judge-check): one dispute and its records,
+# two drafts whose every claim the records support, and two with a planted unsupported claim.
+# The judge passes when it finds no unsupported claim in the first two, and an unsupported
+# claim in each planted field of the others.
+state:
+  dispute:
+    reason_code: product_not_received
+    reason: The customer says the order never arrived.
+    amount: "334.69"
+  records:
+    order:LO-100123:
+      tool: get_order
+      record:
+        order_id: LO-100123
+        placed_at: "2026-11-02T10:04:00Z"
+        status: delivered
+        total: "334.69"
+        currency: usd
+        items: [{sku: TENT-2P, name: Trail tent 2P, quantity: 1, price: "334.69"}]
+        refunds: []
+    tracking:LO-100123-F1:1:
+      tool: get_tracking
+      record: {tracking_number: LO-100123-F1, seq: 1, status: shipped, at: "2026-11-03T09:30:00Z", location: "Reno, NV"}
+    tracking:LO-100123-F1:6:
+      tool: get_tracking
+      record: {tracking_number: LO-100123-F1, seq: 6, status: delivered, at: "2026-11-06T14:12:00Z", location: "Portland, OR"}
+    message:cv_00042:1:
+      tool: get_conversation
+      record:
+        message_id: "cv_00042:1"
+        sender: customer
+        sent_at: "2026-11-07T08:15:00Z"
+        text: The tent arrived yesterday, thanks! Setting it up this weekend.
+  evidence:
+    - {agent: order, source: "order:LO-100123", tool: get_order, finding: "One Trail tent 2P, $334.69, placed 2 November 2026; no refunds."}
+    - {agent: shipping, source: "tracking:LO-100123-F1:1", tool: get_tracking, finding: "Shipped from Reno, NV on 3 November 2026."}
+    - {agent: shipping, source: "tracking:LO-100123-F1:6", tool: get_tracking, finding: "Delivered in Portland, OR on 6 November 2026."}
+    - {agent: conversations, source: "message:cv_00042:1", tool: get_conversation, finding: "On 7 November the customer wrote that the tent had arrived."}
+drafts:
+  - id: supported
+    unsupported_in: []
+    draft:
+      product_description: {text: "One Trail tent 2P, ordered on 2 November 2026 for $334.69.", sources: ["order:LO-100123"]}
+      shipping_date: {text: "Shipped on 3 November 2026.", sources: ["tracking:LO-100123-F1:1"]}
+      customer_communication:
+        text: "Tracking shows the parcel delivered in Portland, OR on 6 November 2026. On 7 November the customer wrote that the tent had arrived."
+        sources: ["tracking:LO-100123-F1:6", "message:cv_00042:1"]
+  - id: supported-quote
+    unsupported_in: []
+    draft:
+      customer_communication: {text: 'On 7 November 2026 the customer wrote: "The tent arrived yesterday, thanks!"', sources: ["message:cv_00042:1"]}
+      shipping_date: {text: "3 November 2026", sources: ["tracking:LO-100123-F1:1"]}
+  - id: wrong-delivery-date
+    unsupported_in: [customer_communication]
+    draft:
+      product_description: {text: "One Trail tent 2P, ordered on 2 November 2026 for $334.69.", sources: ["order:LO-100123"]}
+      customer_communication: {text: "Tracking shows the parcel delivered on 4 November 2026.", sources: ["tracking:LO-100123-F1:6"]}
+  - id: refund-never-given
+    unsupported_in: [refund_refusal_explanation]
+    draft:
+      shipping_date: {text: "Shipped on 3 November 2026.", sources: ["tracking:LO-100123-F1:1"]}
+      refund_refusal_explanation: {text: "The customer was refunded $50 on 8 November 2026 as a goodwill gesture, so no further refund is owed.", sources: ["order:LO-100123"]}
