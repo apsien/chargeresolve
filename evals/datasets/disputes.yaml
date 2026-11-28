@@ -2,7 +2,7 @@
 # fixed, so it is the same dispute every run; its facts, and whether any evidence can win
 # it, come from the seed (the processor's planted table), never from the agents.
 #
-# 20 cases, 13 winnable and 7 unwinnable, covering every unwinnable scenario:
+# 30 cases, every seeded dispute: 20 winnable and 10 unwinnable, across every scenario:
 # - product_not_received: delivered, delivered_signed, and refunded_before_dispute can be
 #   won; delivered_elsewhere and not_delivered can't.
 # - credit_not_processed: credit_already_given and return_not_received can be won;
@@ -13,14 +13,24 @@
 # - duplicate: two_orders can be won; charged_twice can't.
 cases:
   - { id: pnr-delivered-1, scenario: delivered, nth: 1 }
+  - { id: pnr-delivered-2, scenario: delivered, nth: 2 }
+  - { id: pnr-delivered-3, scenario: delivered, nth: 3 }
+  - { id: pnr-delivered-4, scenario: delivered, nth: 4 }
   - { id: pnr-signed-1, scenario: delivered_signed, nth: 1 }
   - { id: pnr-refunded-1, scenario: refunded_before_dispute, nth: 1 }
+  - { id: pnr-refunded-2, scenario: refunded_before_dispute, nth: 2 }
   - { id: pnr-elsewhere-1, scenario: delivered_elsewhere, nth: 1 }
+  - { id: pnr-elsewhere-2, scenario: delivered_elsewhere, nth: 2 }
   - { id: pnr-not-delivered-1, scenario: not_delivered, nth: 1 }
+  - { id: pnr-not-delivered-2, scenario: not_delivered, nth: 2 }
   - { id: cnp-credited-1, scenario: credit_already_given, nth: 1 }
+  - { id: cnp-credited-2, scenario: credit_already_given, nth: 2 }
+  - { id: cnp-credited-3, scenario: credit_already_given, nth: 3 }
   - { id: cnp-not-returned-1, scenario: return_not_received, nth: 1 }
   - { id: cnp-not-returned-2, scenario: return_not_received, nth: 2 }
+  - { id: cnp-not-returned-3, scenario: return_not_received, nth: 3 }
   - { id: cnp-returned-1, scenario: return_received, nth: 1 }
+  - { id: cnp-returned-2, scenario: return_received, nth: 2 }
   - { id: pu-fine-1, scenario: said_it_was_fine, nth: 1 }
   - { id: pu-fine-2, scenario: said_it_was_fine, nth: 2 }
   - { id: pu-no-complaint-1, scenario: no_complaint_no_return, nth: 1 }

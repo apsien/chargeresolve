@@ -42,7 +42,9 @@ class Wired:
 
 
 @asynccontextmanager
-async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
+async def wired(settings: Settings | None = None, policy: bool = True) -> AsyncIterator[Wired]:
+    """The round graph and its connections; with `policy` false, rounds ignore the
+    merchant's policy, and every decision is a person's (the evals)."""
     settings = settings or Settings()
     adapters = AdapterSettings()
     if settings.gateway_api_key is None:
@@ -108,8 +110,10 @@ async def wired(settings: Settings | None = None) -> AsyncIterator[Wired]:
             )
         )
         await checkpointer.setup()  # its own tables, created once
-        policy = merchant_policy(settings.merchant)
-        rounds = Rounds(engine, systems, checkpointer, settings.merchant, None, policy, server)
+        merchant_rules = merchant_policy(settings.merchant) if policy else None
+        rounds = Rounds(
+            engine, systems, checkpointer, settings.merchant, None, merchant_rules, server
+        )
         yield Wired(rounds=rounds, systems=systems, engine=engine, processor=server)
 
 

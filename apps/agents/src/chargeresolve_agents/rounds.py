@@ -250,6 +250,16 @@ class Rounds:
             run.dispute_id, thread_id, run.round, run.run, run.status, values, run.outcome
         )
 
+    async def reviews(self, thread_id: str) -> list[Json]:
+        """Each draft's review in the run, oldest first ({ok, fixes, by}), from the
+        checkpoints: the state keeps only the last (for the evals)."""
+        by_draft: dict[int, Json] = {}
+        async for snapshot in self._graph.aget_state_history(_config(thread_id)):
+            review, drafts = snapshot.values.get("review"), snapshot.values.get("drafts")
+            if review and drafts and "reviewer" not in snapshot.next:  # after its review
+                by_draft.setdefault(drafts, review)
+        return [by_draft[n] for n in sorted(by_draft)]
+
     async def record_outcome(self, dispute: Json) -> str | None:
         """The issuer's decisions, once the processor shows them, recorded on the dispute's
         submitted runs that have none yet: an earlier round's was lost (the processor
