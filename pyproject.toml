@@ -18,14 +18,15 @@ dependencies = [
     "chargeresolve-stripe",
     "chargeresolve-support",
     "chargeresolve-telemetry",
+    "chargeresolve-worker",
 ]
 
 [tool.uv]
 package = false
 # Dependencies of pinned packages, held to releases at least two weeks old when they were
-# added (the pins themselves are in each package's pyproject.toml): the agents' packages, and
-# fpdf2's fonttools.
-exclude-newer-package = { fonttools = "2026-11-13T00:00:00Z", jsonpatch = "2026-11-11T00:00:00Z", jsonpointer = "2026-11-11T00:00:00Z", langchain-protocol = "2026-11-11T00:00:00Z", langgraph-checkpoint = "2026-11-11T00:00:00Z", langgraph-prebuilt = "2026-11-11T00:00:00Z", langgraph-sdk = "2026-11-11T00:00:00Z", langsmith = "2026-11-11T00:00:00Z", ormsgpack = "2026-11-11T00:00:00Z", xxhash = "2026-11-11T00:00:00Z" }
+# added (the pins themselves are in each package's pyproject.toml): the agents' packages,
+# temporalio's types-protobuf, and fpdf2's fonttools.
+exclude-newer-package = { fonttools = "2026-11-13T00:00:00Z", jsonpatch = "2026-11-11T00:00:00Z", jsonpointer = "2026-11-11T00:00:00Z", langchain-protocol = "2026-11-11T00:00:00Z", langgraph-checkpoint = "2026-11-11T00:00:00Z", langgraph-prebuilt = "2026-11-11T00:00:00Z", langgraph-sdk = "2026-11-11T00:00:00Z", langsmith = "2026-11-11T00:00:00Z", ormsgpack = "2026-11-11T00:00:00Z", types-protobuf = "2026-11-13T00:00:00Z", xxhash = "2026-11-11T00:00:00Z" }
 
 [tool.uv.workspace]
 members = ["apps/*", "libs/*", "evals"]
@@ -45,6 +46,7 @@ chargeresolve-store = { workspace = true }
 chargeresolve-stripe = { workspace = true }
 chargeresolve-support = { workspace = true }
 chargeresolve-telemetry = { workspace = true }
+chargeresolve-worker = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -80,6 +82,7 @@ known-first-party = [
     "chargeresolve_stripe",
     "chargeresolve_support",
     "chargeresolve_telemetry",
+    "chargeresolve_worker",
 ]
 
 [tool.mypy]
@@ -101,6 +104,7 @@ packages = [
     "chargeresolve_stripe",
     "chargeresolve_support",
     "chargeresolve_telemetry",
+    "chargeresolve_worker",
 ]
 
 # jsonschema (from mcp) has no type hints of its own; its stubs would be another dependency.

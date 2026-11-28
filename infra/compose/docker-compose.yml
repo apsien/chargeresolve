@@ -1,8 +1,8 @@
 name: chargeresolve
 
 # The local stack (make up): ChargeResolve's Postgres (also holding the simulated store's
-# and processor's databases), Redis for the gateway's limits, and the OpenTelemetry Collector
-# with Langfuse for traces. Host ports are apart from other local stacks' usual ones.
+# and processor's databases), Redis for the gateway's limits, Temporal for the disputes'
+# workflows, and the OpenTelemetry Collector with Langfuse for traces. Host ports are apart from other local stacks' usual ones.
 services:
   postgres:
     # Postgres 17 with the pgvector extension, for the networks' rules (rule_chunks).
@@ -33,6 +33,33 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Temporal (DESIGN.md section 2.4): each dispute's workflow and intake's schedules, kept in
+  # this Postgres in databases of its own (temporal, temporal_visibility), which auto-setup
+  # creates on its first start. The worker (make run-worker) connects at port 7243.
+  temporal:
+    image: temporalio/auto-setup:1.27.2
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: chargeresolve
+      POSTGRES_PWD: chargeresolve
+      POSTGRES_SEEDS: postgres
+    ports:
+      - "7243:7233"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Temporal's web UI: http://localhost:8243
+  temporal-ui:
+    image: temporalio/ui:2.34.0
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "8243:8080"
+    depends_on:
+      - temporal
 
   # The services' telemetry: the model calls' spans go to Langfuse (otel-collector/config.yaml).
   otel-collector:

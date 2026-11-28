@@ -232,6 +232,32 @@ class Rounds:
             ).all()
         return [Decision(**row._mapping) for row in rows]
 
+    async def view(self, thread_id: str) -> RunView:
+        """The run as it stands, with its round's state from the checkpoint."""
+        async with self._engine.connect() as conn:
+            run = await self._run(conn, thread_id)
+        values = dict((await self._graph.aget_state(_config(thread_id))).values)
+        return RunView(
+            run.dispute_id, thread_id, run.round, run.run, run.status, values, run.outcome
+        )
+
+    async def record_outcome(self, dispute: Json) -> str | None:
+        """The issuer's decision, once the processor shows it, recorded on the dispute's
+        submitted run that has none yet; returns it, or none while the issuer decides."""
+        outcome = _outcome(dispute)
+        if outcome is None:
+            return None
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                update(DisputeRun)
+                .where(DisputeRun.tenant_id == self._tenant_id)
+                .where(DisputeRun.dispute_id == dispute["dispute_id"])
+                .where(DisputeRun.status == "submitted")
+                .where(DisputeRun.outcome.is_(None))
+                .values(outcome=outcome)
+            )
+        return outcome
+
     async def resume_round(
         self,
         thread_id: str,

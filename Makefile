@@ -5,13 +5,14 @@ TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPOR
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
-	run-support run-stripe stripe-seed mcp-pin \
+	run-support run-stripe run-worker open-dispute stripe-seed mcp-pin \
 	smoke-llm rules rules-eval evals lint fmt typecheck test check
 
 install:
 	uv sync
 
-# Postgres, Redis, the OpenTelemetry Collector, and Langfuse (http://localhost:3102).
+# Postgres, Redis, Temporal (its UI at http://localhost:8243), the OpenTelemetry Collector, and
+# Langfuse (http://localhost:3102).
 up:
 	$(COMPOSE) up -d
 
@@ -59,6 +60,17 @@ run-support:
 # merchant (larkfield-outdoor-stripe). Needs STRIPE_TEST_SECRET_KEY and STRIPE_MCP_TOKENS.
 run-stripe:
 	$(TELEMETRY) uv run uvicorn chargeresolve_stripe.main:app --reload --port 8106
+
+# The worker: each dispute's workflow, and each merchant's intake every 2 minutes, on Temporal
+# (DESIGN.md section 2.4). Needs `make up`, the gateway, and the MCP servers.
+run-worker:
+	$(TELEMETRY) uv run python -m chargeresolve_worker
+
+# One new dispute at the simulated processor, opened now: a copy of a seeded dispute of the
+# scenario (delivered by default), due in DUE_IN (10m, 2h, 3d; 21 days by default), for intake
+# to find. make open-dispute [SCENARIO=delivered] [DUE_IN=10m]
+open-dispute:
+	uv run python -m chargeresolve_processor.open $(if $(SCENARIO),--scenario $(SCENARIO)) $(if $(DUE_IN),--due-in $(DUE_IN))
 
 # Test-mode payments in Stripe for orders `make seed` reserved for the Stripe merchant, with
 # Stripe's dispute test payment methods, so Stripe opens test disputes on them (free).

@@ -808,3 +808,41 @@ async def _age_runs(engine: AsyncEngine, minutes: int) -> None:
                 status_changed_at=datetime.now(UTC) - timedelta(minutes=minutes)
             )
         )
+
+
+# For the dispute's workflow.
+
+
+async def test_a_runs_view_is_read_back_from_its_record_and_checkpoint(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    started = await w.rounds.start_round(DISPUTE_ID)
+
+    view = await w.rounds.view(RUN_1)
+
+    assert (view.dispute_id, view.thread_id, view.round, view.run) == (DISPUTE_ID, RUN_1, 1, 1)
+    assert (view.status, view.outcome) == ("awaiting_approval", None)
+    assert view.state["draft"] == started.state["draft"]
+
+
+async def test_the_issuers_later_decision_is_recorded_on_the_submitted_run(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(RUN_1, "approve", by="sam")
+    async with engine.begin() as conn:  # as if the issuer were still deciding
+        await conn.execute(update(DisputeRun).values(outcome=None))
+    w.processor.status = "under_review"
+    reviewing = await w.processor.server.call("get_dispute", {"dispute_id": DISPUTE_ID})
+
+    assert await w.rounds.record_outcome(reviewing) is None
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.status, run.outcome) == ("submitted", None)
+
+    w.processor.status = "lost"
+    decided = await w.processor.server.call("get_dispute", {"dispute_id": DISPUTE_ID})
+    assert await w.rounds.record_outcome(decided) == "lost"
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.status, run.outcome) == ("submitted", "lost")

@@ -1,0 +1,118 @@
+"""Activities: the workflows' steps that touch the database and the merchant's systems, each
+the same function the command line calls (chargeresolve_agents). A refusal (RoundRefused, or
+a tool refused) isn't retried; a system that is down is, by the workflow's retry policy."""
+
+import logging
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from chargeresolve_adapters.mcp import ToolRefused
+from chargeresolve_agents import intake
+from chargeresolve_agents.rounds import CALLS_PROCESSOR, RoundRefused, RunView
+from chargeresolve_agents.wiring import Wired
+from chargeresolve_agents.workflow import REFUSED, Decide, Ran
+from chargeresolve_domain.errors import ModelRefused
+
+log = logging.getLogger(__name__)
+
+
+class DisputeActivities:
+    """The activities for each merchant the worker serves, wired once at its start."""
+
+    def __init__(self, merchants: Mapping[str, Wired]):
+        self._merchants = merchants
+
+    @activity.defn(name="poll")
+    async def poll(self, merchant: str) -> list[str]:
+        """The merchant's new disputes, recorded (the command line's `poll`)."""
+        w = self._merchants[merchant]
+        polled = await intake.poll(w.engine, w.systems.processor, merchant, w.processor)
+        log.info("Polled %s for %s: %d new", w.processor, merchant, len(polled.new))
+        return [d["dispute_id"] for d in polled.new]
+
+    @activity.defn(name="start_round")
+    async def start_round(self, merchant: str, dispute_id: str) -> Ran:
+        """A new run to approval, or the policy's decision; a run already awaiting approval
+        (started from the command line) is taken as it is."""
+        rounds = self._merchants[merchant].rounds
+        with _refusals():
+            try:
+                view = await rounds.start_round(dispute_id)
+            except RoundRefused as exc:
+                thread_id = await rounds.awaiting(dispute_id)
+                if exc.code != "awaiting_approval" or thread_id is None:
+                    raise
+                view = await rounds.view(thread_id)
+        return _ran(view)
+
+    @activity.defn(name="resume_round")
+    async def resume_round(self, merchant: str, thread_id: str, decision: Decide) -> Ran:
+        rounds = self._merchants[merchant].rounds
+        with _refusals():
+            view = await rounds.resume_round(
+                thread_id,
+                decision.action,  # type: ignore[arg-type]
+                decision.fields,
+                by=decision.by,
+                reason=decision.reason,
+            )
+        return _ran(view)
+
+    @activity.defn(name="settle")
+    async def settle(self, merchant: str, dispute_id: str) -> Ran:
+        """Settles the dispute's unfinished runs against the processor: one past its
+        deadline expires, one that stopped part way is resolved. Returns the latest run;
+        pending while its fate can't be known yet."""
+        w = self._merchants[merchant]
+        with _refusals():
+            dispute = await w.systems.processor.call("get_dispute", {"dispute_id": dispute_id})
+            for change in await w.rounds.settle(dispute):
+                log.info("Settled %s", change)
+            run = await w.rounds.latest(dispute_id)
+        assert run is not None  # the workflow settles only a dispute it ran
+        calls = [
+            d for d in await w.rounds.decisions(run.thread_id) if d.decision in CALLS_PROCESSOR
+        ]
+        unanswered = bool(calls) and calls[-1].answer is None
+        pending = run.status == "running" or (run.status == "failed" and unanswered)
+        return Ran(run.thread_id, run.status, run.outcome, pending=pending)
+
+    @activity.defn(name="check")
+    async def check(self, merchant: str, dispute_id: str) -> str | None:
+        """The issuer's decision, recorded when the processor shows it; none until then."""
+        w = self._merchants[merchant]
+        with _refusals():
+            dispute = await w.systems.processor.call("get_dispute", {"dispute_id": dispute_id})
+        return await w.rounds.record_outcome(dispute)
+
+    def all(self) -> list[Callable[..., Any]]:
+        return [self.poll, self.start_round, self.resume_round, self.settle, self.check]
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    """Refusals as errors the workflow doesn't retry: a round refused carries its code."""
+    try:
+        yield
+    except RoundRefused as exc:
+        raise ApplicationError(exc.message, exc.code, type=REFUSED, non_retryable=True) from exc
+    except ToolRefused as exc:
+        raise ApplicationError(exc.message, exc.code, type=REFUSED, non_retryable=True) from exc
+    except ModelRefused as exc:  # over a budget or a rate: the run stopped, nothing sent
+        message = f"{exc.kind.replace('_', ' ')}: {exc.message}"
+        raise ApplicationError(message, type="ModelRefused", non_retryable=True) from exc
+
+
+def _ran(view: RunView) -> Ran:
+    dispute = view.state.get("dispute") or {}
+    return Ran(
+        view.thread_id,
+        view.status,
+        view.outcome,
+        dispute.get("evidence_due_by"),
+        list(view.warnings),
+    )
