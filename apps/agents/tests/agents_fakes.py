@@ -135,6 +135,7 @@ class Processor:
     submissions: dict[str, Json] = field(default_factory=dict)
     lose_answer: bool = False
     unreachable: bool = False  # the next submission never reaches the processor
+    round: int = 1  # 2 once reopened after a lost first round
     server: FakeServer = field(init=False)
 
     def __post_init__(self) -> None:
@@ -168,11 +169,20 @@ class Processor:
             "evidence_due_by": self.due.isoformat(),
             "closed_by": self.closed_by,
             "submission": (
-                {"idempotency_key": next(iter(self.submissions)), "submitted_at": "2026-11-20"}
-                if self.submissions
+                {"idempotency_key": self._key(), "submitted_at": "2026-11-20"}
+                if self._key() in self.submissions
                 else None
             ),
+            "round": self.round,
         }
+
+    def _key(self) -> str:
+        return f"{DISPUTE_ID}:round-{self.round}"
+
+    def reopen(self) -> None:
+        """The issuer's loss on round 1, reopened for a second round due in 7 days."""
+        self.status, self.closed_by, self.round = "needs_response", None, 2
+        self.due = datetime.now(UTC) + timedelta(days=7)
 
     def _accept(self, arguments: Json) -> Json:
         if self.closed_by != "merchant":

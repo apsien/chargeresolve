@@ -50,14 +50,28 @@ class Ran:
     deadline: str | None = None  # the dispute's, ISO 8601
     warnings: list[str] = field(default_factory=list)  # an edit's
     pending: bool = False  # settling: the run's fate can't be known yet
+    round: int = 1
+
+
+@dataclass(frozen=True)
+class Checked:
+    """The dispute at the processor after a submission: its round (higher than the
+    submitted one when the processor reopened it after a loss), and the issuer's decision
+    on the current round once made."""
+
+    round: int
+    outcome: str | None = None
 
 
 @dataclass(frozen=True)
 class State:
     """What the workflow is doing: starting, awaiting_decision, deciding, settling,
-    awaiting_issuer, or closed; the run; and a line saying why."""
+    awaiting_issuer, or closed; the run; a line saying why; and while a decision is awaited,
+    the next reminder (ISO 8601) and how many hours before the deadline it is."""
 
     phase: str
     thread_id: str | None = None
     deadline: str | None = None
     detail: str = ""
+    reminder: str | None = None
+    reminder_hours: int | None = None

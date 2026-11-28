@@ -3,6 +3,7 @@ throwaway database: a run started from the command line is taken as it is, refus
 their code and aren't retried, settling says when a run's fate is still unknown, and the
 issuer's decision is recorded."""
 
+import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from chargeresolve_agents.rounds import Rounds
+from chargeresolve_agents.rounds import Rounds, _config
 from chargeresolve_agents.wiring import Wired
-from chargeresolve_agents.workflow import REFUSED, Decide, Ran
+from chargeresolve_agents.workflow import REFUSED, Checked, Decide, Ran
 from chargeresolve_db.models import Decision, DisputeRun
 from chargeresolve_worker.activities import DisputeActivities
 
@@ -151,6 +152,48 @@ async def test_the_check_records_the_issuers_decision(engine: AsyncEngine) -> No
     w.processor.status = "won"
     decided = await w.env.run(w.activities.check, MERCHANT, DISPUTE_ID)
 
-    assert (waiting, decided) == (None, "won")
+    assert (waiting, decided) == (Checked(1), Checked(1, "won"))
     run = await w.rounds.latest(DISPUTE_ID)
     assert run is not None and run.outcome == "won"
+
+
+async def test_the_check_says_when_the_processor_reopened_the_dispute(
+    engine: AsyncEngine,
+) -> None:
+    w = World(engine)
+    await w.env.run(w.activities.start_round, MERCHANT, DISPUTE_ID)
+    await w.env.run(w.activities.resume_round, MERCHANT, RUN_1, Decide("approve", "sam"))
+    w.processor.reopen()
+
+    checked = await w.env.run(w.activities.check, MERCHANT, DISPUTE_ID)
+    ran: Ran = await w.env.run(w.activities.start_round, MERCHANT, DISPUTE_ID)
+
+    assert checked == Checked(2)
+    assert (ran.thread_id, ran.round, ran.status) == (
+        f"{MERCHANT}:{DISPUTE_ID}:run-2",
+        2,
+        "awaiting_approval",
+    )
+
+
+async def test_a_reminder_is_a_log_line(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    w = World(engine)
+    with caplog.at_level(logging.WARNING):
+        await w.env.run(w.activities.remind, MERCHANT, DISPUTE_ID, RUN_1, 24)
+
+    assert f"Reminder: {RUN_1} awaits approval; {DISPUTE_ID}'s deadline is in 24 hours" in (
+        caplog.text
+    )
+
+
+async def test_forgetting_a_dispute_deletes_its_checkpoints(engine: AsyncEngine) -> None:
+    w = World(engine)
+    await w.env.run(w.activities.start_round, MERCHANT, DISPUTE_ID)
+
+    await w.env.run(w.activities.forget, MERCHANT, DISPUTE_ID)
+
+    assert (await w.rounds._graph.aget_state(_config(RUN_1))).values == {}
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and run.status == "awaiting_approval"  # the record stays

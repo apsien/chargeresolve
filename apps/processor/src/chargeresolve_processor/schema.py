@@ -4,7 +4,7 @@ A stand-in for a processor's own systems, so it is created directly from metadat
 than through migrations; reseeding rebuilds it.
 """
 
-from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table
+from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
@@ -46,22 +46,28 @@ disputes = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("evidence_due_by", DateTime(timezone=True), nullable=False),
     Column("decided_at", DateTime(timezone=True)),
+    # 1; 2 once a lost first round was reopened for another response (settings.py), with a
+    # new evidence_due_by.
+    Column("round", Integer, nullable=False, default=1),
 )
 
-# The evidence submitted for a dispute, once: the key and a hash of the evidence, so a
-# repeated submission gets the first result and a different one is refused. Keys are unique
-# per merchant. decision_by_rules is the issuer's decision before noise, for the evals.
+# The evidence submitted for a dispute, once per round: the key and a hash of the evidence,
+# so a repeated submission gets the first result and a different one is refused. Keys are
+# unique per merchant. decision is the issuer's, made when submitted and shown once the
+# issuer's review time has passed; decision_by_rules is before noise, for the evals.
 submissions = Table(
     "submissions",
     metadata,
     Column("merchant", String, primary_key=True),
     Column("idempotency_key", String, primary_key=True),
-    Column("dispute_id", String, nullable=False, unique=True),
+    Column("dispute_id", String, nullable=False),
+    Column("round", Integer, nullable=False, default=1),
     Column("evidence_hash", String, nullable=False),
     Column("evidence", JSONB, nullable=False),
     Column("decision_by_rules", String, nullable=False),
     Column("decision", String, nullable=False),
     Column("submitted_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("dispute_id", "round"),
 )
 
 # What decides each dispute, planted by the seed: read by the issuer and the evals, never

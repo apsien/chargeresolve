@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy import create_engine
 
 from chargeresolve_agents.retrieval import chunks
-from chargeresolve_evals.__main__ import add_by_rules, fixes_open
+from chargeresolve_evals.__main__ import add_decisions, fixes_open
 from chargeresolve_evals.checks import (
     Result,
     facts_found,
@@ -157,7 +157,7 @@ def test_the_template_cites_only_the_order() -> None:
     assert {s for f in evidence.values() for s in f["sources"]} == {"order:LO-1"}
 
 
-def test_the_decision_by_the_rules_is_read_from_the_processors_submissions(
+def test_the_issuers_decisions_are_read_from_the_processors_first_round_submissions(
     make_database: Callable[[str], str],
 ) -> None:
     url = make_database("chargeresolve_evals_test")
@@ -176,13 +176,26 @@ def test_the_decision_by_the_rules_is_read_from_the_processors_submissions(
                 submitted_at=datetime.now(UTC),
             )
         )
+        conn.execute(  # a second round's: not the case's
+            processor_schema.submissions.insert().values(
+                merchant="m",
+                idempotency_key="dp_1:round-2",
+                dispute_id="dp_1",
+                round=2,
+                evidence_hash="h2",
+                evidence={},
+                decision_by_rules="won",
+                decision="lost",
+                submitted_at=datetime.now(UTC),
+            )
+        )
     engine.dispose()
-    results = [_result("1", "won", True, True), _result("2", None, True, False)]
-    results[0].outcome_by_rules = results[1].outcome_by_rules = None
+    results = [_result("1", None, True, True), _result("2", None, True, False)]
+    results[0].outcome_by_rules = results[1].outcome_by_rules = None  # still under review
 
-    add_by_rules(results, url)
+    add_decisions(results, url)
 
-    assert [r.outcome_by_rules for r in results] == ["lost", None]  # none for a failed run
+    assert [(r.outcome_by_rules, r.outcome) for r in results] == [("lost", "won"), (None, None)]
 
 
 def _decided(case: str, decision: str, winnable: bool, **changes: object) -> Result:

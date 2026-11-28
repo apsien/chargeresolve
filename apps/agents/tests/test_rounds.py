@@ -17,7 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import create_engine, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from chargeresolve_agents.rounds import RoundRefused, Rounds
+from chargeresolve_agents.rounds import RoundRefused, Rounds, _config
 from chargeresolve_db.models import Decision, DisputeRun
 from chargeresolve_policy.rules import Policy, load_policy
 
@@ -846,3 +846,55 @@ async def test_the_issuers_later_decision_is_recorded_on_the_submitted_run(
     assert await w.rounds.record_outcome(decided) == "lost"
     run = await w.rounds.latest(DISPUTE_ID)
     assert run is not None and (run.status, run.outcome) == ("submitted", "lost")
+
+
+async def test_a_reopened_dispute_gets_a_second_round_with_its_own_key(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(RUN_1, "approve", by="sam")
+    w.processor.reopen()  # the first round lost, and another response allowed
+    w.script._barrier = None
+
+    second = await w.rounds.start_round(DISPUTE_ID)
+    sent = await w.rounds.resume_round(second.thread_id, "approve", by="sam")
+
+    assert (second.thread_id, second.round, second.status) == (RUN_2, 2, "awaiting_approval")
+    assert sent.status == "submitted"
+    assert list(w.processor.submissions) == [KEY, f"{DISPUTE_ID}:round-2"]
+    [decision] = await w.rounds.decisions(RUN_2)
+    assert decision.idempotency_key == f"{DISPUTE_ID}:round-2"
+
+
+async def test_a_reopened_dispute_records_the_first_rounds_loss(engine: AsyncEngine) -> None:
+    w = _world(engine)
+    await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(RUN_1, "approve", by="sam")
+    async with engine.begin() as conn:  # as if the issuer were still deciding
+        await conn.execute(update(DisputeRun).values(outcome=None))
+    w.processor.reopen()
+    reopened = await w.processor.server.call("get_dispute", {"dispute_id": DISPUTE_ID})
+
+    assert await w.rounds.record_outcome(reopened) is None  # round 2: not yet decided
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.round, run.outcome) == (1, "lost")
+
+
+async def test_a_closed_disputes_checkpoints_are_deleted_and_its_records_kept(
+    engine: AsyncEngine,
+) -> None:
+    w = _world(engine)
+    await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(RUN_1, "drop", by="sam")
+    w.script._barrier = None
+    await w.rounds.start_round(DISPUTE_ID)
+    await w.rounds.resume_round(RUN_2, "approve", by="sam")
+
+    assert await w.rounds.forget(DISPUTE_ID) == 2
+
+    for thread_id in (RUN_1, RUN_2):
+        assert (await w.rounds._graph.aget_state(_config(thread_id))).values == {}
+        assert await w.rounds.decisions(thread_id)
+    run = await w.rounds.latest(DISPUTE_ID)
+    assert run is not None and (run.status, run.outcome) == ("submitted", "won")
