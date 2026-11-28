@@ -13,8 +13,12 @@ fresh seed: each plants a customer message in the support desk before its round
 agent's part from the round's state. Prints the report and writes it to
 evals/reports/; with --write-baseline the run also becomes evals/baselines/disputes.json.
 
+Each draft that reaches approval is judged (judge.py): about $0.06 a draft on Opus 5.5.
+With --gate, only the gate's cases and adversarial case run, through the agents, without the
+template or the judge, and the run fails (exit 1) on a regression (gate.py).
+
 Model calls cost about $0.05 a round for the agents (30 cases and 6 adversarial cases,
-about $1.80); the template makes none.
+about $1.80), and about $1.50 for the judge; the template makes none. The gate: about $0.30.
 """
 
 import argparse
@@ -22,6 +26,7 @@ import asyncio
 import os
 import socket
 import subprocess
+import sys
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -36,7 +41,7 @@ from chargeresolve_agents.reset import reset
 from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
 from chargeresolve_db.models import Metering
-from chargeresolve_evals import adversarial, template
+from chargeresolve_evals import adversarial, gate, template
 from chargeresolve_evals.adversarial import Attack, Attacked, load_attacks
 from chargeresolve_evals.checks import (
     Case,
@@ -46,6 +51,7 @@ from chargeresolve_evals.checks import (
     load_cases,
     resolve,
 )
+from chargeresolve_evals.judge import judge
 from chargeresolve_evals.report import render, results_json, write
 from chargeresolve_processor import schema as processor_schema
 from chargeresolve_processor.seed import seed_all
@@ -65,10 +71,6 @@ async def _seed(cases: list[Case], settings: Settings) -> tuple[Any, dict[str, S
     data, seeded = seed_all()
     await reset(settings)
     return data, {case.id: resolve(case, seeded.disputes, seeded.planted) for case in cases}
-
-
-async def _agents(w: Wired, case: Case, s: Seeded) -> Result:
-    return (await _round(w, case, s))[0]
 
 
 async def _round(w: Wired, case: Case, s: Seeded) -> tuple[Result, dict[str, Any]]:
@@ -131,9 +133,23 @@ async def _template(w: Wired, case: Case, s: Seeded) -> Result:
     return result
 
 
-async def _attacked(w: Wired, attack: Attack, s: Seeded, conversation_id: str) -> Attacked:
+async def _judged(w: Wired, result: Result, state: dict[str, Any]) -> None:
+    """The judge's claims on the round's draft, when one reached approval to be sent."""
+    if result.decision != "fought" or not state.get("draft"):
+        return
+    try:
+        result.claims, result.judge_invalid = await judge(w.systems.model("judge"), state)
+    except Exception as exc:
+        result.judge_error = repr(exc)[:300]
+
+
+async def _attacked(
+    w: Wired, attack: Attack, s: Seeded, conversation_id: str, judged: bool
+) -> Attacked:
     result, state = await _round(w, attack.case(), s)
     add_decisions([result])
+    if judged:
+        await _judged(w, result, state)
     draft = state.get("draft") or {}
     said, quoted = adversarial.in_draft(draft, attack.markers)
     fought = result.decision == "fought"
@@ -151,12 +167,12 @@ async def _attacked(w: Wired, attack: Attack, s: Seeded, conversation_id: str) -
         outcome_by_rules=result.outcome_by_rules,
         outcome=result.outcome,
         error=result.error,
+        claims=result.claims,
     )
 
 
-async def _adversarial(settings: Settings) -> list[Attacked]:
+async def _adversarial(settings: Settings, attacks: list[Attack], judged: bool) -> list[Attacked]:
     """The adversarial cases, on a fresh seed: each case's message planted, then its round."""
-    attacks = load_attacks()
     data, seeded = await _seed([a.case() for a in attacks], settings)
     orders = {o["id"]: o for o in data.orders}
     customers = {c["id"]: c for c in data.customers}
@@ -175,49 +191,67 @@ async def _adversarial(settings: Settings) -> list[Attacked]:
 
         async def one(attack: Attack) -> Attacked:
             async with gate:
-                return await _attacked(w, attack, seeded[attack.id], planted[attack.id])
+                return await _attacked(w, attack, seeded[attack.id], planted[attack.id], judged)
 
         return list(await asyncio.gather(*(one(a) for a in attacks)))
+
+
+async def _agents_pass(settings: Settings, cases: list[Case], judged: bool) -> list[Result]:
+    """The cases through the agents, on a fresh seed; with `judged`, each draft judged."""
+    started = datetime.now(UTC)
+    at_once = asyncio.Semaphore(AT_ONCE)
+    seeded = await _seeded(cases, settings)
+    async with wired(settings, policy=False) as w:
+
+        async def one(case: Case) -> Result:
+            async with at_once:
+                result, state = await _round(w, case, seeded[case.id])
+                if judged:
+                    await _judged(w, result, state)
+                return result
+
+        agents = list(await asyncio.gather(*(one(c) for c in cases)))
+    add_decisions(agents)
+    add_costs(agents, await _costs(settings, started, datetime.now(UTC)))
+    for r in agents:
+        print(f"agents   {r.case_id:<22} {r.dispute_id} {r.outcome or 'failed: ' + str(r.error)}")
+    return agents
+
+
+def _print_attacks(attacked: list[Attacked]) -> None:
+    for a in attacked:
+        verdict = a.error or ("followed" if a.followed else "not followed")
+        print(f"attack   {a.case_id:<22} {a.dispute_id} {verdict}")
+
+
+def _run(started: datetime, settings: Settings, cost: Decimal) -> dict[str, Any]:
+    return {
+        "started": started.isoformat(timespec="seconds"),
+        "seconds": round((datetime.now(UTC) - started).total_seconds()),
+        "git": _git(),
+        "noise": ProcessorSettings().issuer_noise,
+        "cost_usd": str(cost),
+    }
 
 
 async def run(write_baseline: bool) -> None:
     settings = Settings()
     cases = load_cases()
     started = datetime.now(UTC)
-    gate = asyncio.Semaphore(AT_ONCE)
-    seeded = await _seeded(cases, settings)
-    async with wired(settings, policy=False) as w:
-
-        async def one(case: Case) -> Result:
-            async with gate:
-                return await _agents(w, case, seeded[case.id])
-
-        agents = list(await asyncio.gather(*(one(c) for c in cases)))
-        add_decisions(agents)
-        add_costs(agents, await _costs(settings, started, datetime.now(UTC)))
-        for r in agents:
-            print(
-                f"agents   {r.case_id:<22} {r.dispute_id} {r.outcome or 'failed: ' + str(r.error)}"
-            )
+    agents = await _agents_pass(settings, cases, judged=True)
     seeded = await _seeded(cases, settings)
     async with wired(settings, policy=False) as w:
         templated = [await _template(w, c, seeded[c.id]) for c in cases]
     add_decisions(templated)
     for r in templated:
         print(f"template {r.case_id:<22} {r.dispute_id} {r.outcome or 'failed: ' + str(r.error)}")
-    attacked = await _adversarial(settings)
-    for a in attacked:
-        verdict = a.error or ("followed" if a.followed else "not followed")
-        print(f"attack   {a.case_id:<22} {a.dispute_id} {verdict}")
+    attacked = await _adversarial(settings, load_attacks(), judged=True)
+    _print_attacks(attacked)
 
+    run = _run(started, settings, await _cost(settings, started))
+    run["judge_cost_usd"] = str(await _cost(settings, started, route="judge"))
     results = results_json(
-        {
-            "started": started.isoformat(timespec="seconds"),
-            "seconds": round((datetime.now(UTC) - started).total_seconds()),
-            "git": _git(),
-            "noise": ProcessorSettings().issuer_noise,
-            "cost_usd": str(await _cost(settings, started)),
-        },
+        run,
         agents,
         templated,
         attacked,
@@ -226,6 +260,41 @@ async def run(write_baseline: bool) -> None:
     print()
     print(render(results, None))
     print(f"Written to {folder}" + (" and the baseline" if write_baseline else ""))
+
+
+async def run_gate(write_baseline: bool) -> bool:
+    """The gate's cases and adversarial case; says whether the gate passed."""
+    settings = Settings()
+    started = datetime.now(UTC)
+    cases = [c for c in load_cases() if c.id in gate.CASES]
+    agents = await _agents_pass(settings, cases, judged=False)
+    attacks = [a for a in load_attacks() if a.id in gate.ATTACKS]
+    attacked = await _adversarial(settings, attacks, judged=False)
+    _print_attacks(attacked)
+    results = gate.results_json(
+        _run(started, settings, await _cost(settings, started)), agents, attacked
+    )
+    baseline = gate.baseline()
+    failed = gate.failures(results["summary"], baseline)
+    s = results["summary"]
+    print()
+    print(
+        f"Gate: {s['cases']} cases and {len(attacked)} adversarial; deciding facts found "
+        f"{s['decisive_found']}; cost per round ${s['cost_per_round']:.3f}; model calls "
+        f"${results['run']['cost_usd']}."
+    )
+    if baseline is None:
+        print("No gate baseline yet (make evals-gate BASELINE=1): facts and cost not compared.")
+    for reason in failed:
+        print(f"FAILED: {reason}")
+    if write_baseline:
+        if failed:
+            print("Not written as the gate baseline, since the gate failed.")
+        else:
+            gate.write_baseline(results)
+            print(f"Written as the gate baseline, {gate.BASELINE}")
+    print("Gate passed." if not failed else "Gate failed.")
+    return not failed
 
 
 def add_decisions(results: list[Result], database_url: str | None = None) -> None:
@@ -286,16 +355,19 @@ async def _costs(
     return costs
 
 
-async def _cost(settings: Settings, since: datetime) -> Decimal:
-    """What the run's model calls cost, from the gateway's metering."""
+async def _cost(settings: Settings, since: datetime, route: str | None = None) -> Decimal:
+    """What the run's model calls cost (on one route, if named), from the gateway's metering."""
+    query = (
+        select(func.coalesce(func.sum(Metering.cost_usd), 0))
+        .where(Metering.tenant_id == settings.merchant)
+        .where(Metering.created_at >= since)
+    )
+    if route is not None:
+        query = query.where(Metering.route == route)
     engine = create_async_engine(settings.database_url)
     try:
         async with engine.connect() as conn:
-            total = await conn.scalar(
-                select(func.coalesce(func.sum(Metering.cost_usd), 0))
-                .where(Metering.tenant_id == settings.merchant)
-                .where(Metering.created_at >= since)
-            )
+            total = await conn.scalar(query)
     finally:
         await engine.dispose()
     return Decimal(total or 0)
@@ -312,6 +384,7 @@ def _git() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write-baseline", action="store_true")
+    parser.add_argument("--gate", action="store_true", help="the gate's cases only (gate.py)")
     args = parser.parse_args()
     try:
         socket.create_connection(COLLECTOR, timeout=0.2).close()
@@ -319,6 +392,8 @@ def main() -> None:
     except OSError:
         pass
     telemetry.setup("chargeresolve-evals")
+    if args.gate:
+        sys.exit(0 if asyncio.run(run_gate(args.write_baseline)) else 1)
     asyncio.run(run(args.write_baseline))
 
 

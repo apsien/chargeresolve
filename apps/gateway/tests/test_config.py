@@ -19,6 +19,7 @@ def test_repository_config_loads() -> None:
         "assessor",
         "writer",
         "reviewer",
+        "judge",
         "rules_embed",
         "rules_rerank",
     }
@@ -26,6 +27,7 @@ def test_repository_config_loads() -> None:
     assert config.routes["rules_rerank"].kind == "rerank"
     assert config.routes["smoke"].primary.model == "claude-haiku-5-5"
     assert config.routes["writer"].primary.model == "claude-sonnet-5-5"
+    assert config.routes["judge"].primary.model == "claude-opus-5-5"
 
 
 def _write_routes(tmp_path: Path, route: dict[str, object]) -> Path:
