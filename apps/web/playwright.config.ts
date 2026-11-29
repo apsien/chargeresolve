@@ -13,6 +13,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3150", trace: "retain-on-failure" },
+  // The dev server compiles each page the first time it's asked for, which, with the tests in
+  // parallel or on a slow runner, can take longer than the default 5 seconds.
+  expect: { timeout: 15_000 },
   webServer: [
     { command: "node tests/mock-api.mjs", url: `${MOCK_API}/healthz`, reuseExistingServer: false },
     {

@@ -1351,3 +1351,24 @@ The rules are in `infra/compose/prometheus/rules/alerts.yml`, each with a severi
 
 Each runbook says what the alert means, what to look at first (the dashboard, the logs, the traces, the commands), the likely causes, and what to do.
 
+## 12. Repository and deployment
+
+ChargeResolve is built to be deployed, not only run locally: each service an image, every change checked by CI, and environments on AWS from the same Terraform (sections 12.3 and 12.4, with step 7's later parts).
+
+### 12.1 Images
+
+One image per service (`infra/docker`), built from the repository's root, each tagged with its commit:
+- **`python.Dockerfile`,** a target per Python service: `gateway`, `store`, `processor`, `carrier`, `support`, `stripe`, `api`, `worker`, and `migrate` (a one-off task that runs the database's migrations). Each holds only its service's packages (`uv sync --package`, from the lock file), their code, and `config/` (the merchants, the gateway's routes, the rules, and the MCP servers' reviewed tools), on a pinned slim Python image, as a non-root user, with a health check for each server. Settings and secrets come from the environment, never the image.
+- **`web.Dockerfile`:** the console, Next.js's standalone server on a pinned Node image, as a non-root user. The API's address and the console's settings, including its session secret, come from the environment, so one image runs behind any address.
+- **`make images`** builds them for this machine (tagged `chargeresolve-<name>:local` and `:<commit>`); **`make check-images`** checks each: not root, a health check (servers), its version label, no secret in its environment or files, and its code starts.
+
+### 12.2 CI
+
+GitHub Actions (`.github/workflows/ci.yml`) on every push and pull request, in a private repository pushed to only when approved:
+- **python:** ruff, mypy, and the tests (against a Postgres service container), and the alerts' checks and tests (`make check-rules`);
+- **web:** ESLint, TypeScript's check, and the console's Playwright tests;
+- **images:** each built for x86, checked as `make check-images` does, and scanned with Trivy: high vulnerabilities listed, a critical one with a fix fails the run, and a secret in ChargeResolve's own files fails it;
+- **evals:** on pushes to main only, the gate (`make evals-gate`, section 9) against the real models, through ChargeResolve's own services started in the job (`infra/ci/start_services.sh`), when the repository has the model and embedding keys as secrets; its report is kept with the run.
+
+Third-party actions are pinned to a full commit, each release at least two weeks old when pinned, never a tag that can move.
+
