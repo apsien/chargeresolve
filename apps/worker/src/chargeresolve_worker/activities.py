@@ -17,10 +17,11 @@ from chargeresolve_agents.rounds import CALLS_PROCESSOR, RoundRefused, RunView
 from chargeresolve_agents.wiring import Wired
 from chargeresolve_agents.workflow import MODEL_REFUSED, REFUSED, Checked, Decide, Ran
 from chargeresolve_domain.errors import ModelRefused
+from chargeresolve_worker import metrics
 
 log = logging.getLogger(__name__)
 # Reminders sent while a run awaits approval, by merchant and hours before the deadline
-# (chargeresolve_reminders_total in Prometheus), for step 6's alerts and console.
+# (chargeresolve_reminders_total in Prometheus); the worker's other metrics are in metrics.py.
 REMINDERS = telemetry.METER.create_counter(
     "chargeresolve.reminders", description="Reminders that a run awaits approval"
 )
@@ -55,7 +56,9 @@ class DisputeActivities:
                     raise
                 view = await rounds.view(thread_id)
             except ModelRefused as exc:  # with the deadline, for a workflow that waits
+                metrics.round_refused(merchant)
                 raise _model_refused(exc, await _deadline(w, dispute_id)) from exc
+        metrics.round_started(merchant, view)
         return _ran(view)
 
     @activity.defn(name="resume_round")
@@ -69,6 +72,7 @@ class DisputeActivities:
                 by=decision.by,
                 reason=decision.reason,
             )
+        metrics.decided(merchant, decision.action)
         return _ran(view)
 
     @activity.defn(name="settle")
@@ -79,8 +83,10 @@ class DisputeActivities:
         w = self._merchants[merchant]
         with _refusals():
             dispute = await w.systems.processor.call("get_dispute", {"dispute_id": dispute_id})
-            for change in await w.rounds.settle(dispute):
+            changes = await w.rounds.settle(dispute)
+            for change in changes:
                 log.info("Settled %s", change)
+            metrics.settled(merchant, changes)
             run = await w.rounds.latest(dispute_id)
         assert run is not None  # the workflow settles only a dispute it ran
         calls = [
@@ -103,7 +109,7 @@ class DisputeActivities:
     @activity.defn(name="remind")
     async def remind(self, merchant: str, dispute_id: str, thread_id: str, hours: int) -> None:
         """A reminder that the run awaits approval, `hours` before the deadline: a log line
-        and a metric, until the console and alerts show them (step 6)."""
+        and a metric (the console's queue and the DeadlineNear alert show it too)."""
         log.warning(
             "Reminder: %s awaits approval; %s's deadline is in %d hours",
             thread_id,

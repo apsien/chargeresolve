@@ -1,0 +1,20 @@
+# Alertmanager (DESIGN.md section 11): locally, every alert is emailed to Mailpit
+# (http://localhost:8125), with its labels and annotations, including its runbook. A real
+# receiver (Slack, PagerDuty) comes with the deployment (step 7).
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alerts@chargeresolve.local
+  smtp_require_tls: false
+
+route:
+  receiver: on-call
+  group_by: [alertname, merchant, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: on-call
+    email_configs:
+      - to: on-call@chargeresolve.local
+        send_resolved: true

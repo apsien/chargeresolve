@@ -7,7 +7,7 @@ ALEMBIC := uv run alembic -c libs/db/alembic.ini
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support run-stripe run-worker run-api run-web web-install open-dispute stripe-seed \
 	mcp-pin smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test \
-	web-check check
+	web-check check-rules check
 
 install: web-install
 	uv sync
@@ -18,8 +18,12 @@ web-install:
 
 # Postgres, Redis, Temporal (its UI at http://localhost:8243), the OpenTelemetry Collector, and
 # Langfuse (http://localhost:3102).
+# The services that read a configuration file at start are restarted, so a changed file (a
+# rule, a dashboard, the collector's pipelines) is picked up: Compose doesn't recreate a
+# container whose mounted file changed.
 up:
 	$(COMPOSE) up -d
+	$(COMPOSE) restart otel-collector tempo loki prometheus alertmanager grafana
 
 down:
 	$(COMPOSE) down
@@ -149,4 +153,12 @@ test:
 web-check:
 	cd apps/web && pnpm lint && pnpm typecheck && pnpm test
 
-check: lint typecheck test web-check
+# The alerts: Prometheus's own checks of its configuration and rules, and the tests in
+# infra/compose/prometheus/tests (with Prometheus's image; needs Docker).
+PROMTOOL = docker run --rm -v "$(CURDIR)/infra/compose/prometheus:/etc/prometheus:ro" \
+	-w /etc/prometheus --entrypoint promtool prom/prometheus:v3.15.1
+check-rules:
+	$(PROMTOOL) check config prometheus.yml
+	$(PROMTOOL) test rules tests/alerts_test.yml
+
+check: lint typecheck test web-check check-rules

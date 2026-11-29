@@ -33,6 +33,7 @@ from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import MERCHANTS_DIR, Wired, wired
 from chargeresolve_agents.workflow import TASK_QUEUE, intake_id
 from chargeresolve_worker.activities import DisputeActivities
+from chargeresolve_worker.metrics import CountFailures, Gauges
 from chargeresolve_worker.workflows import DisputeWorkflow, IntakeWorkflow
 
 INTAKE_EVERY = timedelta(minutes=2)
@@ -102,14 +103,17 @@ async def main() -> None:
             task_queue=TASK_QUEUE,
             workflows=[IntakeWorkflow, DisputeWorkflow],
             activities=DisputeActivities(served).all(),
+            interceptors=[CountFailures()],
             # Stopped: running activities get this long to finish before they're cancelled;
             # an interrupted round is settled and tried again (DESIGN.md section 2.4).
             graceful_shutdown_timeout=timedelta(seconds=20),
         )
         stop = stop_on_signals()
         log.info("Worker running on task queue %s", TASK_QUEUE)
+        gauges = asyncio.create_task(Gauges({m: w.engine for m, w in served.items()}).run())
         async with worker:
             await stop.wait()
+        gauges.cancel()
         log.info("Worker stopped")
 
 

@@ -1,0 +1,160 @@
+# Tests for the alerts (promtool test rules; `make check-rules`): synthetic series in, the
+# expected alerts out. Series values are per 30 s step.
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # One merchant has 2 runs awaiting approval due within a day; another has none.
+  - interval: 30s
+    input_series:
+      - series: 'chargeresolve_deadline_near{tenant="larkfield-outdoor"}'
+        values: '2x10'
+      - series: 'chargeresolve_deadline_near{tenant="larkfield-outdoor-stripe"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeadlineNear
+        exp_alerts:
+          - exp_labels: {tenant: larkfield-outdoor, severity: warning}
+            exp_annotations:
+              summary: "larkfield-outdoor: 2 run(s) await approval with under 24 hours to the deadline"
+              runbook_url: docs/runbooks/deadline.md
+
+  # A run expires at the 2-minute mark; 20 minutes later the alert has cleared.
+  - interval: 30s
+    input_series:
+      - series: 'chargeresolve_runs_expired_total{tenant="larkfield-outdoor"}'
+        values: '0 0 0 0 1+0x60'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RunExpired
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RunExpired
+        exp_alerts:
+          - exp_labels: {tenant: larkfield-outdoor, severity: page}
+            exp_annotations:
+              summary: "larkfield-outdoor: a run expired at its deadline while awaiting approval: nothing was submitted"
+              runbook_url: docs/runbooks/deadline.md
+      - eval_time: 25m
+        alertname: RunExpired
+        exp_alerts: []
+
+  # Of one merchant's rounds, 3 in 4 fail; of another's, 1 in 1 (too few to page).
+  - interval: 30s
+    input_series:
+      - series: 'chargeresolve_rounds_total{tenant="larkfield-outdoor", ended="failed"}'
+        values: '0 1 2 3+0x60'
+      - series: 'chargeresolve_rounds_total{tenant="larkfield-outdoor", ended="awaiting_approval"}'
+        values: '0 1+0x60'
+      - series: 'chargeresolve_rounds_total{tenant="larkfield-outdoor-stripe", ended="failed"}'
+        values: '0 1+0x60'
+      - series: 'chargeresolve_rounds_total{tenant="larkfield-outdoor-stripe", ended="refused"}'
+        values: '0 1 2 3+0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RoundFailures
+        exp_alerts:
+          - exp_labels: {tenant: larkfield-outdoor, severity: page}
+            exp_annotations:
+              summary: "larkfield-outdoor: 75% of the rounds started in 30 minutes failed"
+              runbook_url: docs/runbooks/rounds.md
+
+  # start_round fails 4 times in a few minutes; check, twice.
+  - interval: 30s
+    input_series:
+      - series: 'chargeresolve_activity_failures_total{activity="start_round"}'
+        values: '0 1 2 3 4+0x40'
+      - series: 'chargeresolve_activity_failures_total{activity="check"}'
+        values: '0 1 2+0x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkflowFailures
+        exp_alerts:
+          - exp_labels: {activity: start_round, severity: page}
+            exp_annotations:
+              summary: "The worker's start_round activity failed 4 times in 10 minutes"
+              runbook_url: docs/runbooks/workflows.md
+
+  # A model's circuit open for 2 minutes; another's closed.
+  - interval: 30s
+    input_series:
+      - series: 'llm_circuit_state{platform="anthropic", model="model-a"}'
+        values: '2x10'
+      - series: 'llm_circuit_state{platform="anthropic", model="model-b"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: LLMCircuitOpen
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: LLMCircuitOpen
+        exp_alerts:
+          - exp_labels: {platform: anthropic, model: model-a, severity: page}
+            exp_annotations:
+              summary: "The circuit for anthropic model-a is open"
+              runbook_url: docs/runbooks/llm-degradation.md
+
+  # 20% of the writer's calls fall back, 5% of the planner's.
+  - interval: 30s
+    input_series:
+      - series: 'llm_calls_total{route="writer", fallback_used="true"}'
+        values: '0+2x40'
+      - series: 'llm_calls_total{route="writer", fallback_used="false"}'
+        values: '0+8x40'
+      - series: 'llm_calls_total{route="planner", fallback_used="true"}'
+        values: '0+1x40'
+      - series: 'llm_calls_total{route="planner", fallback_used="false"}'
+        values: '0+19x40'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: LLMFallbackRate
+        exp_alerts:
+          - exp_labels: {route: writer, severity: warning}
+            exp_annotations:
+              summary: "Route writer: 20% of calls fell back"
+              runbook_url: docs/runbooks/llm-degradation.md
+
+  # Budgets: 85% of one, all of another, half of a third.
+  - interval: 30s
+    input_series:
+      - series: 'llm_budget_used_ratio{tenant="larkfield-outdoor", period="daily"}'
+        values: '0.85x4'
+      - series: 'llm_budget_used_ratio{tenant="larkfield-outdoor-stripe", period="monthly"}'
+        values: '1.2x4'
+      - series: 'llm_budget_used_ratio{tenant="larkfield-outdoor-stripe", period="daily"}'
+        values: '0.5x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BudgetNearlyUsed
+        exp_alerts:
+          - exp_labels: {tenant: larkfield-outdoor, period: daily, severity: warning}
+            exp_annotations:
+              summary: "larkfield-outdoor has used 85% of its daily budget"
+              runbook_url: docs/runbooks/budget.md
+      - eval_time: 1m
+        alertname: BudgetUsedUp
+        exp_alerts:
+          - exp_labels: {tenant: larkfield-outdoor-stripe, period: monthly, severity: page}
+            exp_annotations:
+              summary: "larkfield-outdoor-stripe's monthly budget is used up: its rounds wait for it"
+              runbook_url: docs/runbooks/budget.md
+
+  # An MCP tool changed without review.
+  - interval: 30s
+    input_series:
+      - series: 'mcp_pin_mismatches_total{store="processor", tool="get_dispute"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: McpToolNotAsReviewed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: McpToolNotAsReviewed
+        exp_alerts:
+          - exp_labels: {store: processor, tool: get_dispute, severity: page}
+            exp_annotations:
+              summary: "processor's MCP tool get_dispute isn't as reviewed: it isn't called"
+              runbook_url: docs/runbooks/mcp-tools.md

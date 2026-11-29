@@ -2,7 +2,10 @@ name: chargeresolve
 
 # The local stack (make up): ChargeResolve's Postgres (also holding the simulated store's
 # and processor's databases), Redis for the gateway's limits, Temporal for the disputes'
-# workflows, and the OpenTelemetry Collector with Langfuse for traces. Host ports are apart from other local stacks' usual ones.
+# workflows, Keycloak for sign-in, and the operations stack (DESIGN.md section 11): the
+# OpenTelemetry Collector, Langfuse for the rounds' traces, Tempo, Loki, Prometheus,
+# Alertmanager with Mailpit for the alerts' email, and Grafana. Host ports are apart from other
+# local stacks' usual ones.
 services:
   postgres:
     # Postgres 17 with the pgvector extension, for the networks' rules (rule_chunks).
@@ -75,7 +78,8 @@ services:
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
 
-  # The services' telemetry: the model calls' spans go to Langfuse (otel-collector/config.yaml).
+  # The services' telemetry (otel-collector/config.yaml): traces to Tempo and Langfuse,
+  # metrics for Prometheus, logs to Loki.
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0
     command: ["--config=/etc/otelcol/config.yaml"]
@@ -86,6 +90,68 @@ services:
       - "4328:4318"  # OTLP HTTP
     depends_on:
       - langfuse-web
+      - tempo
+      - loki
+
+  # Traces, kept in the container (gone when it's removed).
+  tempo:
+    image: grafana/tempo:2.7.1
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+
+  # Logs, kept in the container.
+  loki:
+    image: grafana/loki:3.6.19
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+
+  # Metrics and the alerts' rules: http://localhost:9190
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+    ports:
+      - "9190:9090"
+    depends_on:
+      - otel-collector
+      - alertmanager
+
+  # Sends the alerts, by email to Mailpit: http://localhost:9193
+  alertmanager:
+    image: prom/alertmanager:v0.34.2
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9193:9093"
+    depends_on:
+      - mailpit
+
+  # The alerts' inbox: http://localhost:8125 (its SMTP stays inside the stack).
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "8125:8025"
+
+  # Dashboards, with the metrics, traces, and logs: http://localhost:3101 (no sign-in locally).
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3101:3000"
+    depends_on:
+      - tempo
+      - prometheus
+      - loki
 
   # Langfuse at http://localhost:3102: sign in as admin@chargeresolve.local /
   # chargeresolve-local (local only).
