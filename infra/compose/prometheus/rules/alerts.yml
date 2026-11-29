@@ -1,0 +1,80 @@
+# The alerts (DESIGN.md section 11). severity: page (act now) or warning (look today). Each
+# links to its runbook in docs/runbooks/. Tested by tests/alerts_test.yml (make check-rules).
+groups:
+  - name: disputes
+    rules:
+      # The worker reads its runs awaiting approval every minute (chargeresolve.deadline_near).
+      - alert: DeadlineNear
+        expr: max by (tenant) (chargeresolve_deadline_near) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.tenant }}: {{ $value }} run(s) await approval with under 24 hours to the deadline"
+          runbook_url: docs/runbooks/deadline.md
+      - alert: RunExpired
+        expr: sum by (tenant) (increase(chargeresolve_runs_expired_total[15m])) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.tenant }}: a run expired at its deadline while awaiting approval: nothing was submitted"
+          runbook_url: docs/runbooks/deadline.md
+      # More than half of the rounds started in 30 minutes failed, and at least 2. A round
+      # refused for a budget isn't counted here (BudgetUsedUp is).
+      - alert: RoundFailures
+        expr: |
+          (
+            sum by (tenant) (increase(chargeresolve_rounds_total{ended="failed"}[30m]))
+            / sum by (tenant) (increase(chargeresolve_rounds_total[30m])) > 0.5
+          )
+          and sum by (tenant) (increase(chargeresolve_rounds_total{ended="failed"}[30m])) >= 2
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.tenant }}: {{ $value | humanizePercentage }} of the rounds started in 30 minutes failed"
+          runbook_url: docs/runbooks/rounds.md
+      # Each failed attempt counts; Temporal retries them. Three in 10 minutes is more than a
+      # passing blip.
+      - alert: WorkflowFailures
+        expr: sum by (activity) (increase(chargeresolve_activity_failures_total[10m])) >= 3
+        labels: {severity: page}
+        annotations:
+          summary: "The worker's {{ $labels.activity }} activity failed {{ $value }} times in 10 minutes"
+          runbook_url: docs/runbooks/workflows.md
+
+  - name: llm
+    rules:
+      - alert: LLMFallbackRate
+        expr: |
+          sum by (route) (rate(llm_calls_total{fallback_used="true"}[10m]))
+          / sum by (route) (rate(llm_calls_total[10m])) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Route {{ $labels.route }}: {{ $value | humanizePercentage }} of calls fell back"
+          runbook_url: docs/runbooks/llm-degradation.md
+      - alert: LLMCircuitOpen
+        expr: max by (platform, model) (llm_circuit_state) == 2
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "The circuit for {{ $labels.platform }} {{ $labels.model }} is open"
+          runbook_url: docs/runbooks/llm-degradation.md
+      - alert: BudgetNearlyUsed
+        expr: max by (tenant, period) (llm_budget_used_ratio) >= 0.8 < 1
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.tenant }} has used {{ $value | humanizePercentage }} of its {{ $labels.period }} budget"
+          runbook_url: docs/runbooks/budget.md
+      - alert: BudgetUsedUp
+        expr: max by (tenant, period) (llm_budget_used_ratio) >= 1
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.tenant }}'s {{ $labels.period }} budget is used up: its rounds wait for it"
+          runbook_url: docs/runbooks/budget.md
+
+  - name: systems
+    rules:
+      # Counted at each check of an MCP server (every 5 minutes) while a tool differs.
+      - alert: McpToolNotAsReviewed
+        expr: sum by (store, tool) (increase(mcp_pin_mismatches_total[10m])) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.store }}'s MCP tool {{ $labels.tool }} isn't as reviewed: it isn't called"
+          runbook_url: docs/runbooks/mcp-tools.md

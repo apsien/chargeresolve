@@ -1,10 +1,10 @@
-# The OpenTelemetry Collector: one endpoint for the services' telemetry.
-# - Langfuse gets the spans marked as its observations (langfuse.observation.type): the
-#   dispute graph's rounds, agents, and tool calls, and the gateway's model calls (llm.call,
-#   masked by the gateway). Other spans (HTTP, database) are dropped until there is somewhere
-#   to send them.
-# - Metrics and logs are received and dropped (summarised in the collector's own log) until
-#   dashboards arrive.
+# The OpenTelemetry Collector (DESIGN.md section 11): one endpoint for the services' telemetry.
+# - Traces go to Tempo (every span), without the model calls' prompts and completions; and the
+#   spans marked as Langfuse's observations (langfuse.observation.type: the dispute graph's
+#   rounds, agents, and tool calls, and the gateway's model calls, masked by the gateway) go
+#   to Langfuse with them.
+# - Metrics are served in Prometheus's format on :8889, which Prometheus scrapes.
+# - Logs go to Loki.
 receivers:
   otlp:
     protocols:
@@ -15,6 +15,13 @@ receivers:
 
 processors:
   batch: {}
+  transform/no-payloads:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_key(attributes, "langfuse.observation.input")
+          - delete_key(attributes, "langfuse.observation.output")
   filter/observations:
     error_mode: ignore
     traces:
@@ -22,17 +29,27 @@ processors:
         - attributes["langfuse.observation.type"] == nil
 
 exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
   otlphttp/langfuse:
     endpoint: http://langfuse-web:3000/api/public/otel
     headers:
       # Basic auth with the local project's keys (pk-lf-local:sk-lf-local; docker-compose.yml).
       Authorization: Basic cGstbGYtbG9jYWw6c2stbGYtbG9jYWw=
       x-langfuse-ingestion-version: "4"
-  debug:
-    verbosity: basic
+  prometheus:
+    endpoint: 0.0.0.0:8889  # each series' job label is its service
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
 
 service:
   pipelines:
+    traces/tempo:
+      receivers: [otlp]
+      processors: [transform/no-payloads, batch]
+      exporters: [otlp/tempo]
     traces/langfuse:
       receivers: [otlp]
       processors: [filter/observations, batch]
@@ -40,8 +57,8 @@ service:
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug]
+      exporters: [prometheus]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug]
+      exporters: [otlphttp/loki]

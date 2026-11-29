@@ -126,6 +126,7 @@ flowchart LR
     worker --> collector["OTel collector"]
     gateway --> collector
     collector --> langfuse["Langfuse"]
+    collector --> ops["Tempo, Loki, Prometheus (section 11)"]
 ```
 
 An analyst works in the **console**. Each dispute is run by a **Temporal** workflow, executed by the **worker**. The worker runs the **round graph**, whose agents call models through the **model gateway**, and read the four systems through their **MCP servers**. ChargeResolve's own state is kept in **Postgres**. Traces go through the **OpenTelemetry collector** to **Langfuse**.
@@ -160,8 +161,12 @@ Each box in the diagram is one of these components. The packages are in this rep
 | Evals | `evals`, `chargeresolve_evals` | | The eval cases, checks, reports, and baselines (section 9) |
 | Postgres | (service) | 5442 | The databases (section 5) |
 | Redis | (service) | 6389 | The gateway's working memory: each merchant's calls per minute, for its rate limit, and a cache of embeddings already computed |
-| OTel collector | (service) | 4328 | Receives traces from ChargeResolve's services and passes them on to Langfuse. **OpenTelemetry** (OTel) is an open standard for traces: a service records each piece of work as a **span** (a name, a start and end time, and details such as the model and tokens), and spans nest into a tree, the **trace**. The **collector** is OpenTelemetry's own small service that receives spans from every service in one place, and forwards them to the tools that store and show them. Services send to the collector only, so the tool behind it can change without changing them |
+| OTel collector | (service) | 4328 | Receives traces, metrics, and logs from ChargeResolve's services and passes them on: traces to Tempo and Langfuse, metrics to Prometheus, logs to Loki (section 11). **OpenTelemetry** (OTel) is an open standard for traces: a service records each piece of work as a **span** (a name, a start and end time, and details such as the model and tokens), and spans nest into a tree, the **trace**. The **collector** is OpenTelemetry's own small service that receives spans from every service in one place, and forwards them to the tools that store and show them. Services send to the collector only, so the tool behind it can change without changing them |
 | Langfuse | (service) | 3102 | Stores and shows the traces: each round as one tree, with its model calls, their prompts and answers, and their cost (section 8) |
+| Tempo, Loki | (services) | | Keep every service's traces (Tempo) and logs (Loki), for Grafana (section 11) |
+| Prometheus | (service) | 9190 | Keeps the services' metrics and evaluates the alerts (section 11) |
+| Alertmanager, Mailpit | (services) | 9193, 8125 | Send the alerts; locally by email to Mailpit's inbox (section 11) |
+| Grafana | (service) | 3101 | The dashboards: metrics, with each panel's logs and traces (section 11) |
 
 ### 2.3 LangGraph and LangChain
 
@@ -1290,3 +1295,59 @@ When a dispute closes, its checkpoints are deleted (section 10.4), so the full s
 - **Merchants,** from the groups `/merchants/<merchant id>`: a user sees and decides only the disputes of the merchants they're in; any other merchant's endpoints answer 403.
 - **Who decided.** A decision is recorded under the signed-in user's name (Keycloak's `preferred_username`), never a name the request carries; the command line's `--by` stays for development and operators.
 - **Locally,** the realm (`infra/compose/keycloak/chargeresolve-realm.json`) has three users, `sam` (analyst, both merchants), `alex` (supervisor, both), and `kim` (analyst, the Stripe merchant only), and a client `chargeresolve-local` that gives tokens for a user's password, for trying the API without the console; it is never part of a deployment.
+
+## 11. Operations
+
+What runs beside ChargeResolve to watch it: where its telemetry goes, the dashboards, the alerts, and what to do when one fires. Locally it all starts with `make up`, with the rest of the stack.
+
+### 11.1 The stack
+
+Every service (the gateway, the MCP servers, the worker, the console API) sends its telemetry over OTLP to the **OpenTelemetry Collector** (`infra/compose/otel-collector/config.yaml`), which passes it on:
+- **traces** to **Tempo** (every span, without the model calls' prompts and completions) and to **Langfuse** (the rounds' observations, with them, masked by the gateway; section 8);
+- **metrics** to **Prometheus**, which scrapes the collector every 15 seconds and keeps them (http://localhost:9190);
+- **logs** to **Loki**, each line with its service, trace id, and merchant.
+
+**Grafana** (http://localhost:3101, no sign-in locally) shows all three: its data sources link a trace to its logs and a log line to its trace. **Alertmanager** (http://localhost:9193) sends the alerts Prometheus raises; locally by email to **Mailpit** (http://localhost:8125); a real receiver (Slack, PagerDuty) comes with the deployment. Tempo and Loki keep their data in their containers, gone when they are removed.
+
+### 11.2 The metrics
+
+In Prometheus a counter gains `_total`, and a unit its suffix (`llm_budget_used_ratio`, `llm_ttft_milliseconds`).
+
+| Metric | Kind | From | Labels |
+|---|---|---|---|
+| `llm.calls`, `llm.tokens`, `llm.cost_usd`, `llm.duration`, `llm.ttft` | counters, histograms | gateway | tenant, route, model, platform, outcome, `fallback_used`; tokens by kind |
+| `llm.circuit_state` | gauge | gateway | platform, model: 0 closed, 1 half open, 2 open |
+| `llm.budget_used` | gauge | gateway | tenant, period: the share of the hard budget spent |
+| `mcp.calls`, `mcp.pin_mismatches` | counters | MCP client (worker, API) | store (the server), tool, outcome |
+| `chargeresolve.rounds` | counter | worker | tenant, ended: the run's status (awaiting_approval; submitted or accepted by the policy; failed), incomplete, or refused (a model call over a limit) |
+| `chargeresolve.decisions` | counter | worker | tenant, action, decider: analyst, policy, or deadline |
+| `chargeresolve.runs_expired` | counter | worker | tenant |
+| `chargeresolve.activity_failures` | counter | worker | activity; refusals aren't failures |
+| `chargeresolve.reminders` | counter | worker | tenant, hours_before |
+| `chargeresolve.awaiting_approval`, `chargeresolve.deadline_near` | gauges | worker | tenant: runs awaiting approval, and those whose dispute's deadline (as polling recorded it) is under 24 hours away; read from the database every minute |
+
+### 11.3 The dashboards
+
+In Grafana's folder ChargeResolve (`infra/compose/grafana/dashboards`), each panel linking to its services' logs (Loki) and traces (Tempo) over the panel's time range:
+- **Disputes and rounds:** runs awaiting approval and due within 24 hours, expiries, rounds by how they ended, decisions by action and decider, reminders.
+- **Models and cost:** calls by outcome, fallbacks, circuits, time to first token and duration, tokens, cost by merchant and route, budget used.
+- **Systems (MCP):** calls to each MCP server by outcome, failed and refused calls by tool, tools not as reviewed.
+- **Worker:** activity failures, rounds refused for a limit and failed, database connections in use.
+
+### 11.4 The alerts and their runbooks
+
+The rules are in `infra/compose/prometheus/rules/alerts.yml`, each with a severity (page: act now; warning: look today), a summary, and its runbook in `docs/runbooks/`. Their tests (`infra/compose/prometheus/tests/alerts_test.yml`) feed each rule made-up series and check it fires, and doesn't when it shouldn't; `make check-rules` runs them with Prometheus's own `promtool`, and `make check` runs it.
+
+| Alert | Fires when | Severity | Runbook |
+|---|---|---|---|
+| DeadlineNear | a merchant has runs awaiting approval due within 24 hours | warning | `deadline.md` |
+| RunExpired | a run expired at its deadline while awaiting approval (in the last 15 minutes) | page | `deadline.md` |
+| RoundFailures | over half of a merchant's rounds started in 30 minutes failed, and at least two | page | `rounds.md` |
+| WorkflowFailures | an activity failed three times or more in 10 minutes | page | `workflows.md` |
+| LLMFallbackRate | over 10% of a route's calls fell back, for 5 minutes | warning | `llm-degradation.md` |
+| LLMCircuitOpen | a platform and model's circuit has been open for 2 minutes | page | `llm-degradation.md` |
+| BudgetNearlyUsed, BudgetUsedUp | a merchant has spent 80%, or all, of its daily or monthly budget | warning, page | `budget.md` |
+| McpToolNotAsReviewed | an MCP server's tool differs from its reviewed copy | page | `mcp-tools.md` |
+
+Each runbook says what the alert means, what to look at first (the dashboard, the logs, the traces, the commands), the likely causes, and what to do.
+
