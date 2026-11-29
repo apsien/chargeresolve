@@ -7,6 +7,9 @@ name: CI
 on:
   pull_request:
   push:
+  # Started by hand (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`):
+  # everything, the evals' gate included, on any branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -127,11 +130,11 @@ jobs:
 
   # The evals' gate (make evals-gate: 5 cases and an adversarial one, about $0.30 a run),
   # against the real models through ChargeResolve's own services, started here as locally.
-  # Only on pushes to main, and only when the repository has the API keys as secrets
-  # (ANTHROPIC_API_KEY for the models, VOYAGE_API_KEY for the rules' embeddings); without
-  # them it says so and passes. The report is kept as the run's artifact.
+  # Only on pushes to main and runs started by hand, and only when the repository has the API
+  # keys as secrets (ANTHROPIC_API_KEY for the models, VOYAGE_API_KEY for the rules'
+  # embeddings); without them it says so and passes. The report is kept as the run's artifact.
   evals:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: python
     env:
