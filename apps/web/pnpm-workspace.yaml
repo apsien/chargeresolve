@@ -1,0 +1,2 @@
+# Packages, and the packages they pull in, only from releases at least two weeks old.
+minimumReleaseAge: 20160

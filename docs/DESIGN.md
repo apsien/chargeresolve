@@ -144,7 +144,7 @@ Each box in the diagram is one of these components. The packages are in this rep
 
 | Component | Package | Port | What it does |
 |---|---|---|---|
-| Console | `apps/web` | | The analysts' web app: the queue of disputes, the review page showing the draft and its evidence, and the decision. Analysts sign in, and roles decide who may approve |
+| Console | `apps/web` (Next.js) | 3100 | The analysts' web app: the queue of disputes, the review page showing the draft and its evidence, the decision, and the supervisors' dashboard (section 6.5). Analysts sign in through Keycloak; it reads and decides only through the console API |
 | Console API | `apps/api`, `chargeresolve_api` | 8107 | The console's only backend: the queue, a run's review and the choices it offers, decisions, and the supervisors' dashboard figures. It checks each request's sign-in token and the user's role and merchants (section 10.8), and decides through the same functions as the command line (`chargeresolve_agents.deciding`): through the dispute's workflow when it has one, under the signed-in user's name |
 | Keycloak | (service) | 8181 | Signs analysts in: the realm `chargeresolve`, its users, their roles and merchants as groups, and the console's client (section 10.8) |
 | Temporal | (service) | | Runs each dispute's workflow durably (section 2.4) |
@@ -1035,6 +1035,13 @@ The choices:
 After the deadline, only drop is accepted. The console, or the command line (`chargeresolve decide <dispute_id> approve|edit|accept|fight|drop`), sends the choice to the dispute's workflow as an update, and the workflow resumes the round (section 6.6); without a workflow, the command line calls the same function directly.
 
 On a drop, or on an accept or fight that goes against the recommendation, the analyst may give a reason in a few words: a field on the console's review page, or `--reason "..."` on the command line. It is optional, and is kept in the `decisions` row (section 5.2).
+
+**The console's pages** (`apps/web`, Next.js). Its server signs the user in and calls the console API with their token; the browser never holds a token (section 10.8).
+- **Signing in:** a console page without a session goes to Keycloak (the authorization code flow with PKCE, the console's server being a confidential client) and back to the page asked for. The tokens are kept in an encrypted, http-only cookie, its key from `CONSOLE_SESSION_SECRET`; an access token about to expire is refreshed before the page is served. Signing out ends the Keycloak session too.
+- **`/console`:** the user's merchants (`GET /me`); a user with one goes straight to its queue.
+- **The queue,** `/console/<merchant>` (`GET /merchants/{m}/disputes`): the disputes awaiting a decision, or all of them, soonest deadline first, with the time left (in red under 24 hours), the latest run's status and recommendation, and who decided. It refreshes itself every 30 seconds.
+- **The review page,** `/console/<merchant>/disputes/<dispute_id>` (`GET /merchants/{m}/disputes/{id}`): what this section lists above, each source a field or finding cites opening the record the tool returned; the dropped findings, whose source no tool returned; the runs and their decisions; and the choices the API offers, as buttons. Edit opens the draft's fields as a form; accept asks to confirm; the reason is a field beside them. The decision (`POST .../decisions`) shows the run's new status and an edit's warnings, or the API's refusal as it gives it.
+- **The dashboard,** `/console/<merchant>/dashboard` (`GET /merchants/{m}/dashboard`), for supervisors: disputes by their latest run's status, the outcomes, decisions by action and by who made them, the money recovered, the model cost per dispute, and how long analysts take to decide, over 7, 30, or 90 days. It isn't offered to an analyst, and its address tells one it needs the supervisor role.
 
 ### 6.6 A round, after approval
 
