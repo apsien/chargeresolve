@@ -13,11 +13,13 @@ class ActionRejected(Exception):
 
 class ModelRefused(Exception):
     """The model gateway refused the call: over budget or rate, an unknown route or tenant,
-    or an invalid request. `kind` is the gateway's error type. Not worth retrying at once."""
+    or an invalid request. `kind` is the gateway's error type. Not worth retrying at once.
+    `limit` says which limit refused it, for budget_exceeded and rate_limited: daily, monthly,
+    dispute (the budget per dispute), or rate."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, limit: str | None = None):
         super().__init__(f"{kind}: {message}")
-        self.kind, self.message = kind, message
+        self.kind, self.message, self.limit = kind, message, limit
 
 
 class ModelUnavailable(UpstreamError):

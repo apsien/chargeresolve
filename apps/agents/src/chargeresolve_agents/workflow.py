@@ -12,6 +12,10 @@ DISPUTE_WORKFLOW = "dispute"
 DECIDE = "decide"  # the update that carries the analyst's decision
 STATE = "state"  # the query for the workflow's state
 REFUSED = "RoundRefused"  # an activity's or the update's error type: a round refused
+# An activity's error type: the gateway refused a model call for a limit. Its details: the
+# kind (budget_exceeded, rate_limited), the limit (daily, monthly, dispute, rate), and the
+# dispute's deadline (ISO 8601), when known.
+MODEL_REFUSED = "ModelRefused"
 
 
 def intake_id(merchant: str) -> str:
@@ -66,8 +70,9 @@ class Checked:
 @dataclass(frozen=True)
 class State:
     """What the workflow is doing: starting, awaiting_decision, deciding, settling,
-    awaiting_issuer, or closed; the run; a line saying why; and while a decision is awaited,
-    the next reminder (ISO 8601) and how many hours before the deadline it is."""
+    awaiting_issuer, waiting_limit, or closed; the run; a line saying why; while a decision
+    is awaited, the next reminder (ISO 8601) and how many hours before the deadline it is;
+    and while it waits out a limit (`detail` names it), when it tries again (ISO 8601)."""
 
     phase: str
     thread_id: str | None = None
@@ -75,3 +80,4 @@ class State:
     detail: str = ""
     reminder: str | None = None
     reminder_hours: int | None = None
+    retry_at: str | None = None

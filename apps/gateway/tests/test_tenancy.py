@@ -132,7 +132,7 @@ async def test_a_hard_budget_refuses_that_tenants_calls_only(
         await harness.executor.generate("test", REQUEST, CallContext(tenant_id=HOME))
         await guard.check(HOME, LIMITED)  # warned once a day, not on every call
 
-    assert refused.value.kind == "budget_exceeded"
+    assert (refused.value.kind, refused.value.limit) == ("budget_exceeded", "daily")
     assert "daily budget of $20 is used up" in str(refused.value)
     assert [r.getMessage() for r in caplog.records] == [
         "larkfield-home has spent $6.00 of its daily soft budget of $5"
@@ -158,7 +158,7 @@ async def test_a_disputes_budget_refuses_only_that_disputes_calls() -> None:
     )
     await harness.executor.generate("test", REQUEST, CallContext(tenant_id=OUTDOOR))
 
-    assert refused.value.kind == "budget_exceeded"
+    assert (refused.value.kind, refused.value.limit) == ("budget_exceeded", "dispute")
     assert "budget of $1 for dispute dp_0003 is used up ($1.02 spent)" in str(refused.value)
     assert spent.asked == [(OUTDOOR, "dp_0003"), (OUTDOOR, "dp_0004")]  # none without a dispute
 
@@ -284,7 +284,7 @@ async def test_rate_limits_are_counted_per_tenant() -> None:
             await client.delete(*keys)
         await client.aclose()
 
-    assert limited.value.kind == "rate_limited"
+    assert (limited.value.kind, limited.value.limit) == ("rate_limited", "rate")
     assert len(harness.platform.calls) == 3  # two for Outdoor, one for Home
 
 

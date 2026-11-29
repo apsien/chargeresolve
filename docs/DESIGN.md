@@ -214,7 +214,7 @@ LangGraph runs a round, which takes minutes. Temporal runs the dispute, which ta
 Every model call goes through ChargeResolve's **model gateway**, a small HTTP service. Agents never call a model provider directly. The gateway:
 - **routes** each call by the agent's role to a model, such as Claude Haiku for the evidence agents and Claude Sonnet for the writer, set in `config/gateway/routes.yaml`;
 - **falls back** to the same model on AWS Bedrock if Anthropic's API fails;
-- **enforces budgets** per merchant per day and month, and per dispute, refusing calls past the hard limit; and a **rate limit** per merchant, counted in Redis;
+- **enforces budgets** per merchant per day and month, and per dispute, refusing calls past the hard limit; and a **rate limit** per merchant, counted in Redis. A refusal names the limit (`daily`, `monthly`, `dispute`, or `rate`), so a dispute's workflow can wait for one that clears with time (section 6.3);
 - **meters** every call: tokens, cost, and time, in the `metering` table (section 5.2);
 - **masks** personal data in what it sends to the traces (section 10.4);
 - serves **embeddings and reranking** through Voyage AI, for searching the networks' rules (section 6.9), with embeddings cached in Redis.
@@ -962,7 +962,7 @@ flowchart TD
 
 1. **Policy first.** If the dispute is below the merchant's minimum amount, its policy accepts it without a person (section 10.3).
 2. **Accept by policy.** The accept is made once (section 4.5), recorded as decided by `policy:<rule>`, and no agent runs.
-3. **A round runs to approval,** as the activity `start_round` (section 6.4). Before it, any unfinished run is settled (section 6.8).
+3. **A round runs to approval,** as the activity `start_round` (section 6.4). Before it, any unfinished run is settled (section 6.8). If the gateway refuses the round's model calls for the merchant's daily or monthly budget, or its rate limit, the workflow waits until the limit clears (a minute past the next midnight UTC, past the start of the next month, or a minute), or until the deadline if that comes first, then starts the round again; `chargeresolve workflow` says what it waits for and when it tries again. A refusal for the budget per dispute doesn't clear with time, so the workflow closes, and the dispute needs a person.
 4. **The workflow waits** for the analyst's decision, which the console or the command line sends to it as a Temporal update, and gets back what became of it. While it waits, timers send reminders before the deadline.
 5. **The decision resumes the round,** as the activity `resume_round` (section 6.6). If the analyst dropped the run, the workflow starts a new run of the same round (back to 3).
 6. **If the deadline passes** before a decision, the run is settled as expired, and the dispute is lost.

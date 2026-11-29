@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from temporalio.worker import Worker
 
 from chargeresolve_agents.workflow import (
     DECIDE,
+    MODEL_REFUSED,
     REFUSED,
     STATE,
     Checked,
@@ -50,6 +51,19 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
 
 def refused(code: str, message: str = "refused") -> ApplicationError:
     return ApplicationError(message, code, type=REFUSED, non_retryable=True)
+
+
+def over(limit: str, due: str | None) -> ApplicationError:
+    """A start refused by the gateway for a limit, as the activity raises it."""
+    kind = "rate_limited" if limit == "rate" else "budget_exceeded"
+    return ApplicationError(
+        f"{kind}: over the {limit} limit",
+        kind,
+        limit,
+        due,
+        type=MODEL_REFUSED,
+        non_retryable=True,
+    )
 
 
 @dataclass
@@ -448,6 +462,65 @@ async def test_checkpoints_are_deleted_only_when_the_dispute_is_closed(
     assert bool(steps.called("forget")) is forgotten
 
 
+async def test_a_start_over_the_daily_budget_waits_for_the_next_day(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(starts=[over("daily", due), refused("not_open", "dp_0001 is won")])
+    async for running in dispute(env, steps):
+        state = await running.phase("waiting_limit")
+        assert state.detail == f"{MERCHANT}'s daily budget"
+        retry = datetime.fromisoformat(state.retry_at or "")
+        assert (retry.hour, retry.minute) == (0, 1)
+        assert timedelta(0) < retry - await env.get_current_time() <= timedelta(days=1, minutes=1)
+        result = await running.handle.result()  # time skips to the retry
+    assert result == "not started: dp_0001 is won"
+    assert len(steps.called("start_round")) == 2
+    assert await env.get_current_time() >= retry
+
+
+async def test_a_start_over_the_rate_limit_tries_again_a_minute_later(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(starts=[over("rate", due), refused("not_open", "dp_0001 is won")])
+    async for running in dispute(env, steps):
+        state = await running.phase("waiting_limit")
+        retry = datetime.fromisoformat(state.retry_at or "")
+        assert timedelta(0) < retry - await env.get_current_time() <= timedelta(minutes=1)
+        result = await running.handle.result()
+    assert result == "not started: dp_0001 is won"
+    assert len(steps.called("start_round")) == 2
+
+
+async def test_a_start_over_the_disputes_budget_closes_the_workflow(
+    env: WorkflowEnvironment,
+) -> None:
+    due = await deadline(env)
+    steps = Steps(starts=[over("dispute", due)])
+    async for running in dispute(env, steps):
+        result = await running.handle.result()
+    assert result == "not started: budget_exceeded: over the dispute limit"
+    assert steps.called("forget") == []  # the dispute is still open at the processor
+
+
+async def test_a_deadline_before_the_budget_clears_ends_the_wait_and_the_dispute(
+    env: WorkflowEnvironment,
+) -> None:
+    now = await env.get_current_time()
+    midnight = datetime(now.year, now.month, now.day, tzinfo=UTC) + timedelta(days=1)
+    due = (now + (midnight - now) / 2).isoformat()  # before the daily budget clears
+    steps = Steps(starts=[over("daily", due), refused("deadline_passed", "the deadline passed")])
+    async for running in dispute(env, steps):
+        state = await running.phase("waiting_limit")
+        assert state.retry_at == (datetime.fromisoformat(due) + timedelta(seconds=1)).isoformat()
+        result = await running.handle.result()
+    assert result == "not started: the deadline passed"
+    assert steps.called("forget") == [("forget", "dp_0001")]
+
+
+# Last: the dispute workflows intake starts here have no worker, and while they wait, the test
+# server can't skip time for the tests after them.
 async def test_intake_starts_a_workflow_per_new_dispute_never_two_at_once(
     env: WorkflowEnvironment,
 ) -> None:

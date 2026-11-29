@@ -309,7 +309,7 @@ def _sse_item(item: StreamItem) -> str:
         return _sse_event(str(item.data.get("type", "message")), item.data)
     if isinstance(item, StreamDone):
         return _sse_event("gateway.done", _summary(item.record))
-    error: dict[str, Any] = {"type": item.error.kind, "message": str(item.error)}
+    error: dict[str, Any] = _error_body(item.error)
     if item.record:
         error.update(_summary(item.record))
     return _sse_event("gateway.error", error)
@@ -341,11 +341,16 @@ def _summary(record: CallRecord) -> dict[str, Any]:
     }
 
 
+def _error_body(error: GatewayError) -> dict[str, Any]:
+    """The error as callers read it; `limit` only for a tenant's limit."""
+    body: dict[str, Any] = {"type": error.kind, "message": str(error)}
+    if error.limit is not None:
+        body["limit"] = error.limit
+    return body
+
+
 def _error_response(error: GatewayError) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"type": error.kind, "message": str(error)}},
-        status_code=ERROR_STATUS[error.kind],
-    )
+    return JSONResponse({"error": _error_body(error)}, status_code=ERROR_STATUS[error.kind])
 
 
 telemetry.setup("chargeresolve-gateway")
