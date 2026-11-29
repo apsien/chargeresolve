@@ -170,7 +170,7 @@ Each box in the diagram is one of these components. The packages are in this rep
 - **edges** say which node runs next. They can branch on the state, loop back, or fan out so that several nodes run in parallel;
 - the **state** is a Python object that every node reads and writes (section 3.4);
 - a node can **interrupt** the graph to wait for a person;
-- after every step, LangGraph saves the state as a **checkpoint**, here in ChargeResolve's Postgres. A paused graph can then be resumed later from its checkpoint, by another process.
+- after every step, LangGraph saves the state as a **checkpoint**, here in ChargeResolve's Postgres. A paused graph can then be resumed later from its checkpoint, by another process. The worker and the console API write checkpoints through a small pool of connections (up to 5), each checked before use, as their other database connections are (SQLAlchemy's pre-ping), so a connection Postgres has closed, in a restart or a crash's recovery, is replaced rather than failing a round or a request.
 
 **LangChain** builds on LangGraph. ChargeResolve uses two parts of it:
 - **`create_agent`** builds a tool-using agent: a model with instructions, tools, and a limit on steps. The agent calls tools in a loop until it can answer, then returns a structured result (section 3.1). An agent made this way is itself a small LangGraph graph;

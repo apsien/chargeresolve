@@ -11,6 +11,9 @@ from pathlib import Path
 import httpx2
 import yaml
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import AsyncConnectionPool
 from pydantic import SecretStr
 from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -39,6 +42,30 @@ class Wired:
     systems: graph.Systems
     engine: AsyncEngine  # ChargeResolve's database
     processor: str  # the merchant's processor server: processor or stripe
+
+
+CHECKPOINT_CONNECTIONS = 5
+
+
+@asynccontextmanager
+async def checkpoints(database_url: str) -> AsyncIterator[AsyncPostgresSaver]:
+    """The rounds' checkpoints in Postgres, through a small pool rather than one connection:
+    each connection is checked before it's used, so one Postgres closed (a restart, a crash's
+    recovery) is replaced instead of failing every later round and request. Set up as the
+    checkpointer needs: autocommit, no prepared statements, rows as dictionaries."""
+    conninfo = make_url(database_url).set(drivername="postgresql")
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
+        conninfo.render_as_string(hide_password=False),
+        min_size=1,
+        max_size=CHECKPOINT_CONNECTIONS,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        check=AsyncConnectionPool.check_connection,
+        open=False,
+    )
+    async with pool:
+        checkpointer = AsyncPostgresSaver(pool)
+        await checkpointer.setup()  # its own tables, created once
+        yield checkpointer
 
 
 @asynccontextmanager
@@ -88,7 +115,9 @@ async def wired(settings: Settings | None = None, policy: bool = True) -> AsyncI
         def model(route: str) -> GatewayChatModel:
             return GatewayChatModel(http=gateway, route=route, tenant_id=settings.merchant)
 
-        engine = create_async_engine(settings.database_url)
+        # Each connection checked before use, as the checkpoints' are: one Postgres closed is
+        # replaced rather than failing a request.
+        engine = create_async_engine(settings.database_url, pool_pre_ping=True)
         stack.push_async_callback(engine.dispose)
         search = retrieval.RulesSearch(engine, retrieval.Gateway(gateway, settings.merchant))
 
@@ -103,13 +132,7 @@ async def wired(settings: Settings | None = None, policy: bool = True) -> AsyncI
             rules_search=search.search,
             text_limit=TEXT_LIMITS.get(server),
         )
-        url = make_url(settings.database_url)
-        checkpointer = await stack.enter_async_context(
-            AsyncPostgresSaver.from_conn_string(
-                url.set(drivername="postgresql").render_as_string(hide_password=False)
-            )
-        )
-        await checkpointer.setup()  # its own tables, created once
+        checkpointer = await stack.enter_async_context(checkpoints(settings.database_url))
         merchant_rules = merchant_policy(settings.merchant) if policy else None
         rounds = Rounds(
             engine, systems, checkpointer, settings.merchant, None, merchant_rules, server
