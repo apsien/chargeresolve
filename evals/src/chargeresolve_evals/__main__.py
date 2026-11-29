@@ -37,6 +37,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import chargeresolve_telemetry as telemetry
+from chargeresolve_agents import deciding
 from chargeresolve_agents.reset import reset
 from chargeresolve_agents.settings import Settings
 from chargeresolve_agents.wiring import Wired, wired
@@ -69,7 +70,7 @@ async def _seeded(cases: list[Case], settings: Settings) -> dict[str, Seeded]:
 async def _seed(cases: list[Case], settings: Settings) -> tuple[Any, dict[str, Seeded]]:
     """A fresh seed: the dataset, and each case's dispute."""
     data, seeded = seed_all()
-    await reset(settings)
+    await reset(settings, await deciding.temporal(settings.temporal_address))
     return data, {case.id: resolve(case, seeded.disputes, seeded.planted) for case in cases}
 
 

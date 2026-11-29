@@ -206,6 +206,7 @@ The command line (`chargeresolve`) calls the same two round functions directly, 
 - **A schedule runs intake** every few minutes: it asks each merchant's processor for new disputes, and starts a workflow for each one found (section 6.2).
 - **Each dispute has a workflow** for its whole lifetime (section 6.3). It holds the deadline and sends reminders before it, runs rounds, waits for the analyst's decision, waits for the issuer's decision, starts a second round if the processor allows one, and settles runs that a crash left unfinished.
 - **A round is two activities:** `start_round` runs the graph up to the analyst's approval, and `resume_round` resumes it with the analyst's decision.
+- **A workflow is named by its dispute** (`dispute:<merchant>:<dispute_id>`), so a dispute never has two. Locally, `make seed` replaces the simulated processor's disputes and reuses their ids, so it also ends (terminates) the running workflows of the merchant's disputes it forgets; otherwise a workflow left running under an id would keep the new dispute with that id from getting its own.
 
 LangGraph runs a round, which takes minutes. Temporal runs the dispute, which takes weeks (ADR 0001).
 
