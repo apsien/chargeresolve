@@ -16,3 +16,10 @@ dist/
 
 # Eval runs (make evals); the baseline run is kept in evals/baselines/.
 evals/reports/
+
+# Terraform: its working folders, any local state, and plans (the state lives in S3; the
+# providers' lock files are kept).
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

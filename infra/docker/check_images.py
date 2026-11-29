@@ -1,9 +1,10 @@
 """Checks ChargeResolve's images (make check-images, after make images; DESIGN.md section 12):
-each runs as a non-root user, has a health check (the worker and the one-off migrate have no
-HTTP port, so none) and its version, holds no .env file or key, sets no secret in its
-environment, and can start its code. Prints each image's result; exits 1 if any fails.
+each runs as a non-root user, has a health check (the worker, the one-off tasks' migrate, and
+the observability configuration have no HTTP port, so none) and its version, holds no .env
+file or key, sets no secret in its environment, and can start its code. Prints each image's
+result; exits 1 if any fails.
 
-    uv run python infra/docker/check_images.py gateway store processor ... web
+    uv run python infra/docker/check_images.py gateway store processor ... web observability
 """
 
 import json
@@ -23,8 +24,16 @@ STARTS = {
     "worker": ["python", "-c", "import chargeresolve_worker.__main__"],
     "migrate": ["alembic", "-c", "libs/db/alembic.ini", "heads"],
     "web": ["node", "-e", "require('fs').accessSync('server.js')"],
+    # Not a service: its files, which it copies for the operations task, and the copy's sed.
+    "observability": [
+        "sh",
+        "-c",
+        "test -f /observability/prometheus/rules/alerts.yml"
+        " && test -f /observability/grafana/dashboards/disputes.json && command -v sed",
+    ],
 }
-NO_HEALTH_CHECK = {"worker", "migrate"}  # no server: one runs workflows, one migrates and exits
+# No server: one runs workflows, one the one-off tasks, one copies configuration and exits.
+NO_HEALTH_CHECK = {"worker", "migrate", "observability"}
 SECRET_NAME = re.compile(r"(KEY|SECRET|PASSWORD|TOKEN)=", re.IGNORECASE)
 # The official Python image's: the ID of the public key Python's releases are signed with.
 NOT_SECRET = {"GPG_KEY"}

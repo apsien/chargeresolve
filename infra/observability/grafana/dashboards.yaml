@@ -1,0 +1,10 @@
+# Grafana's dashboards on AWS: the JSON files from infra/compose/grafana/dashboards, copied
+# into the task's shared volume.
+apiVersion: 1
+providers:
+  - name: chargeresolve
+    folder: ChargeResolve
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /config/grafana/dashboards

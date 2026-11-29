@@ -31,6 +31,21 @@ test("asks to sign in, then shows the user and their merchants", async ({ page }
   expect(await page.evaluate(() => document.cookie)).not.toContain("chargeresolve_console");
 });
 
+test("behind CloudFront, sign-in comes back to the HTTPS address", async ({ request }) => {
+  // The load balancer behind CloudFront is reached over HTTP and says so; CloudFront's header wins.
+  const response = await request.get("/auth/login", {
+    headers: {
+      host: "demo.example.com",
+      "x-forwarded-proto": "http",
+      "cloudfront-forwarded-proto": "https",
+    },
+    maxRedirects: 0,
+  });
+
+  const authorize = new URL(response.headers()["location"]);
+  expect(authorize.searchParams.get("redirect_uri")).toBe("https://demo.example.com/auth/callback");
+});
+
 test("a user with one merchant goes straight to its disputes", async ({ page }) => {
   await signIn(page, "kim");
 

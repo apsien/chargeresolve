@@ -1,0 +1,20 @@
+# Tempo on AWS: as infra/compose/tempo/tempo.yaml, receiving on 4319 (the collector has 4317)
+# and with its gRPC port moved off Loki's.
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9097
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4319
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /tmp/tempo/traces
+    wal:
+      path: /tmp/tempo/wal
