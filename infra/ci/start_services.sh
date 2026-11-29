@@ -8,19 +8,19 @@
 set -euo pipefail
 
 token() { python3 -c "import secrets; print(secrets.token_urlsafe(24))"; }
-{
-  echo "GATEWAY_API_KEY=$(token)"
-  # The store's tokens are by store (merchant.yaml's `store`), the others' by merchant.
-  echo "STORE_MCP_TOKENS={\"outdoor\":\"$(token)\"}"
-  for server in PROCESSOR CARRIER SUPPORT; do
-    echo "${server}_MCP_TOKENS={\"larkfield-outdoor\":\"$(token)\"}"
-  done
-} >> "$GITHUB_ENV"
-# This script's own steps need them too.
-set -a
-# shellcheck disable=SC1090
-source <(tail -n 5 "$GITHUB_ENV")
-set +a
+# Masked in the log, exported for this script's steps, and written to $GITHUB_ENV for the
+# job's later ones (a file of NAME=value lines, read as they are: the JSON keeps its quotes).
+setenv() {
+  echo "::add-mask::$2"  # hidden in the job's log, as a secret would be
+  export "$1=$2"
+  echo "$1=$2" >> "$GITHUB_ENV"
+}
+setenv GATEWAY_API_KEY "$(token)"
+# The store's tokens are by store (merchant.yaml's `store`), the others' by merchant.
+setenv STORE_MCP_TOKENS "{\"outdoor\":\"$(token)\"}"
+for server in PROCESSOR CARRIER SUPPORT; do
+  setenv "${server}_MCP_TOKENS" "{\"larkfield-outdoor\":\"$(token)\"}"
+done
 
 for db in store processor carrier support; do
   PGPASSWORD=chargeresolve psql -h localhost -p 5442 -U chargeresolve -d chargeresolve \
