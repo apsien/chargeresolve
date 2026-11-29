@@ -7,7 +7,7 @@ ALEMBIC := uv run alembic -c libs/db/alembic.ini
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support run-stripe run-worker run-api run-web web-install open-dispute stripe-seed \
 	mcp-pin smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test \
-	web-check check-rules check
+	web-check check-rules images check-images check
 
 install: web-install
 	uv sync
@@ -152,6 +152,22 @@ test:
 # The console: ESLint, TypeScript's check, and its Playwright tests against a stand-in API.
 web-check:
 	cd apps/web && pnpm lint && pnpm typecheck && pnpm test
+
+# The images (infra/docker; DESIGN.md section 12), for this machine's architecture, tagged
+# chargeresolve-<name>:local and :<commit>; CI builds them for x86 and ARM.
+PYTHON_IMAGES = gateway store processor carrier support stripe api worker migrate
+VERSION ?= $(shell git describe --always --dirty)
+images:
+	for target in $(PYTHON_IMAGES); do \
+		docker build -q -f infra/docker/python.Dockerfile --target $$target --build-arg VERSION=$(VERSION) \
+			-t chargeresolve-$$target:local -t chargeresolve-$$target:$(VERSION) . || exit 1; \
+	done
+	docker build -q -f infra/docker/web.Dockerfile --target web --build-arg VERSION=$(VERSION) \
+		-t chargeresolve-web:local -t chargeresolve-web:$(VERSION) .
+
+# Each image: not root, a health check (servers), its version, no secrets, and its code starts.
+check-images:
+	uv run python infra/docker/check_images.py $(PYTHON_IMAGES) web
 
 # The alerts: Prometheus's own checks of its configuration and rules, and the tests in
 # infra/compose/prometheus/tests (with Prometheus's image; needs Docker).

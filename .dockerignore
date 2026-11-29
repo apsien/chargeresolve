@@ -1,0 +1,25 @@
+# The images' build context is the repository (infra/docker). Never in an image: secrets,
+# local state, and tooling.
+**/.env
+**/.env.*
+!**/.env.example
+**/.venv
+**/__pycache__
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache
+**/node_modules
+**/.next*
+**/.DS_Store
+**/*.tsbuildinfo
+.git
+.github
+.claude
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+evals/reports
+apps/web/test-results
+apps/web/playwright-report
+docs
+infra

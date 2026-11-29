@@ -20,7 +20,7 @@ dependencies = [
     "psycopg-pool==3.3.3",
     "pydantic-settings",
     "pyyaml",
-    "sqlalchemy",
+    "sqlalchemy[asyncio]",
     "temporalio==1.36.0",
 ]
 
