@@ -5,11 +5,16 @@ TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPOR
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
-	run-support run-stripe run-worker run-api open-dispute stripe-seed mcp-pin \
-	smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test check
+	run-support run-stripe run-worker run-api run-web web-install open-dispute stripe-seed \
+	mcp-pin smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test \
+	web-check check
 
-install:
+install: web-install
 	uv sync
+
+# The console (apps/web): its pnpm packages, and the browser for its Playwright tests.
+web-install:
+	cd apps/web && pnpm install --frozen-lockfile && pnpm exec playwright install chromium
 
 # Postgres, Redis, Temporal (its UI at http://localhost:8243), the OpenTelemetry Collector, and
 # Langfuse (http://localhost:3102).
@@ -66,6 +71,13 @@ run-stripe:
 # The console's API (needs Keycloak, from `make up`, for sign-in).
 run-api:
 	$(TELEMETRY) uv run uvicorn chargeresolve_api.main:app --reload --port 8107
+
+# The console at http://localhost:3100, talking to the API (make run-api); its session
+# secret comes from apps/web/.env.local (apps/web/.env.example says how).
+run-web:
+	@grep -qs '^CONSOLE_SESSION_SECRET=.\{32,\}' apps/web/.env.local || { \
+		echo "Set CONSOLE_SESSION_SECRET in apps/web/.env.local first: see apps/web/.env.example"; exit 1; }
+	cd apps/web && pnpm dev
 
 run-worker:
 	$(TELEMETRY) uv run python -m chargeresolve_worker
@@ -133,4 +145,8 @@ typecheck:
 test:
 	uv run pytest
 
-check: lint typecheck test
+# The console: ESLint, TypeScript's check, and its Playwright tests against a stand-in API.
+web-check:
+	cd apps/web && pnpm lint && pnpm typecheck && pnpm test
+
+check: lint typecheck test web-check
