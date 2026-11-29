@@ -17,6 +17,7 @@ dependencies = [
     "langgraph-checkpoint-postgres==3.2.0",
     "pgvector==0.5.1",
     "psycopg[binary]",
+    "psycopg-pool==3.3.3",
     "pydantic-settings",
     "pyyaml",
     "sqlalchemy",
