@@ -28,6 +28,17 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      # The gateway's rate-limit and embedding-cache tests (they skip without it locally,
+      # and fail without it in CI).
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
