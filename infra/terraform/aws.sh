@@ -94,8 +94,11 @@ wait_stable() { # <profile>
   cluster="$(output "$1" cluster | tr -d '"')"
   services="$(output "$1" services | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')"
   echo "Waiting for the services to be running and healthy..."
+  # ECS takes at most 10 services a call.
   # shellcheck disable=SC2086
-  aws ecs wait services-stable --cluster "$cluster" --services $services
+  xargs -n 10 <<<"$services" | while read -r batch; do
+    aws ecs wait services-stable --cluster "$cluster" --services $batch
+  done
   # Stable counts a task still in its health check grace (Keycloak takes up to 90 s to start),
   # so also wait until the load balancer has every target healthy.
   for group in $(output "$1" target_groups | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
@@ -112,11 +115,13 @@ for name, url in json.load(sys.stdin).items():
     print(f"  {name:9} {url}")'
   echo "  grafana   $(output "$1" urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["api"])')/grafana"
   echo "  inbox     $(output "$1" urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["api"])')/mailpit"
-  # shellcheck disable=SC2046
-  aws ecs describe-services --cluster "$cluster" \
-    --services $(output "$1" services | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))') \
-    --query 'services[].[serviceName, runningCount, desiredCount]' --output text |
-    awk '{printf "  %-13s %s of %s running\n", $1, $2, $3}'
+  # ECS takes at most 10 services a call.
+  output "$1" services | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))' |
+    xargs -n 10 | while read -r batch; do
+      # shellcheck disable=SC2086
+      aws ecs describe-services --cluster "$cluster" --services $batch \
+        --query 'services[].[serviceName, runningCount, desiredCount]' --output text
+    done | awk '{printf "  %-13s %s of %s running\n", $1, $2, $3}'
   echo "Demo users' password: aws secretsmanager get-secret-value --profile $AWS_PROFILE --region $AWS_REGION --secret-id chargeresolve/$1/demo-users --query SecretString --output text"
   echo "Mailpit's (user mailpit): aws secretsmanager get-secret-value --profile $AWS_PROFILE --region $AWS_REGION --secret-id chargeresolve/$1/mailpit --query SecretString --output text"
 }
