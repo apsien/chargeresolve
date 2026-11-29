@@ -132,7 +132,8 @@ jobs:
   # against the real models through ChargeResolve's own services, started here as locally.
   # Only on pushes to main and runs started by hand, and only when the repository has the API
   # keys as secrets (ANTHROPIC_API_KEY for the models, VOYAGE_API_KEY for the rules'
-  # embeddings); without them it says so and passes. The report is kept as the run's artifact.
+  # embeddings); without them it says so and passes. The gate's output is kept as the run's
+  # artifact eval-report.
   evals:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -176,8 +177,10 @@ jobs:
       - if: env.HAS_KEYS == 'true'
         name: Start ChargeResolve's services, as locally
         run: infra/ci/start_services.sh
+      # The gate prints its results; they're kept as the run's artifact eval-report.
       - if: env.HAS_KEYS == 'true'
-        run: make evals-gate
+        shell: bash  # with pipefail: the gate's exit status, not tee's
+        run: mkdir -p evals/reports && make evals-gate 2>&1 | tee evals/reports/gate.txt
       - if: always() && env.HAS_KEYS == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:

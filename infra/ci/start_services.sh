@@ -8,9 +8,10 @@
 set -euo pipefail
 
 token() { python3 -c "import secrets; print(secrets.token_urlsafe(24))"; }
-# Exported for this script's steps, and written to $GITHUB_ENV for the job's later ones (a
-# file of NAME=value lines, read as they are: the tokens' JSON keeps its quotes).
+# Masked in the log, exported for this script's steps, and written to $GITHUB_ENV for the
+# job's later ones (a file of NAME=value lines, read as they are: the JSON keeps its quotes).
 setenv() {
+  echo "::add-mask::$2"  # hidden in the job's log, as a secret would be
   export "$1=$2"
   echo "$1=$2" >> "$GITHUB_ENV"
 }
