@@ -166,7 +166,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
+      # Named, so that when it's skipped (the keys are set) GitHub doesn't show its message.
       - if: env.HAS_KEYS != 'true'
+        name: "Without API keys: say the evals are skipped"
         run: echo "No API keys configured (ANTHROPIC_API_KEY, VOYAGE_API_KEY); skipping the evals."
       - if: env.HAS_KEYS == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
