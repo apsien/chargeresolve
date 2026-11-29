@@ -6,7 +6,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 from gateway_fakes import Harness, make_harness, message, overloaded, stream_events
 
-from chargeresolve_gateway.main import create_app
+from chargeresolve_gateway.executor import GatewayError
+from chargeresolve_gateway.main import _error_body, create_app
 from chargeresolve_gateway.settings import Settings
 
 BODY = {
@@ -173,3 +174,15 @@ def test_rerank() -> None:
     assert response.status_code == 200
     assert response.json()["results"] == [{"index": 1, "relevance_score": 1.0}]
     assert response.json()["model"] == "rerank-a"
+
+
+def test_a_refusal_for_a_limit_names_the_limit() -> None:
+    budget = _error_body(GatewayError("x's daily budget is used up", "budget_exceeded", "daily"))
+    other = _error_body(GatewayError("no such route", "unknown_route"))
+
+    assert budget == {
+        "type": "budget_exceeded",
+        "message": "x's daily budget is used up",
+        "limit": "daily",
+    }
+    assert "limit" not in other

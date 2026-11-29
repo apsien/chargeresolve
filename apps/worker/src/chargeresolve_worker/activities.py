@@ -15,7 +15,7 @@ from chargeresolve_adapters.mcp import ToolRefused
 from chargeresolve_agents import intake
 from chargeresolve_agents.rounds import CALLS_PROCESSOR, RoundRefused, RunView
 from chargeresolve_agents.wiring import Wired
-from chargeresolve_agents.workflow import REFUSED, Checked, Decide, Ran
+from chargeresolve_agents.workflow import MODEL_REFUSED, REFUSED, Checked, Decide, Ran
 from chargeresolve_domain.errors import ModelRefused
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,8 @@ class DisputeActivities:
     async def start_round(self, merchant: str, dispute_id: str) -> Ran:
         """A new run to approval, or the policy's decision; a run already awaiting approval
         (started from the command line) is taken as it is."""
-        rounds = self._merchants[merchant].rounds
+        w = self._merchants[merchant]
+        rounds = w.rounds
         with _refusals():
             try:
                 view = await rounds.start_round(dispute_id)
@@ -53,6 +54,8 @@ class DisputeActivities:
                 if exc.code != "awaiting_approval" or thread_id is None:
                     raise
                 view = await rounds.view(thread_id)
+            except ModelRefused as exc:  # with the deadline, for a workflow that waits
+                raise _model_refused(exc, await _deadline(w, dispute_id)) from exc
         return _ran(view)
 
     @activity.defn(name="resume_round")
@@ -137,8 +140,26 @@ def _refusals() -> Iterator[None]:
     except ToolRefused as exc:
         raise ApplicationError(exc.message, exc.code, type=REFUSED, non_retryable=True) from exc
     except ModelRefused as exc:  # over a budget or a rate: the run stopped, nothing sent
-        message = f"{exc.kind.replace('_', ' ')}: {exc.message}"
-        raise ApplicationError(message, type="ModelRefused", non_retryable=True) from exc
+        raise _model_refused(exc, None) from exc
+
+
+def _model_refused(exc: ModelRefused, deadline: str | None) -> ApplicationError:
+    """A model call refused for a limit, as an error the workflow doesn't retry; its details
+    are the kind, the limit, and the dispute's deadline (workflow.MODEL_REFUSED)."""
+    message = f"{exc.kind.replace('_', ' ')}: {exc.message}"
+    return ApplicationError(
+        message, exc.kind, exc.limit, deadline, type=MODEL_REFUSED, non_retryable=True
+    )
+
+
+async def _deadline(w: Wired, dispute_id: str) -> str | None:
+    """The dispute's deadline, for a workflow waiting out a limit; none if it can't be read."""
+    try:
+        dispute = await w.systems.processor.call("get_dispute", {"dispute_id": dispute_id})
+        return str(dispute["evidence_due_by"])
+    except Exception:
+        log.warning("Couldn't read %s's deadline", dispute_id, exc_info=True)
+        return None
 
 
 def _ran(view: RunView) -> Ran:

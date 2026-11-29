@@ -11,12 +11,14 @@ deadline as a timer and reminders before it, resumes the round, and after a subm
 the processor until the issuer decides. A loss the processor reopens for another response
 starts the next round. A drop starts a new run. A resume that stops part way is settled
 against the processor once the run counts as unfinished: it then waits for the issuer (the
-submission reached the processor) or starts a new run (it didn't). When the dispute closes
-(decided, accepted, or expired), its checkpoints are deleted (DESIGN.md section 10.4).
+submission reached the processor) or starts a new run (it didn't). A start refused for a
+limit that clears with time (the merchant's daily or monthly budget, or its rate) waits until
+it clears, or until the deadline, then tries again. When the dispute closes (decided,
+accepted, or expired), its checkpoints are deleted (DESIGN.md section 10.4).
 """
 
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -27,6 +29,7 @@ with workflow.unsafe.imports_passed_through():
         DECIDE,
         DISPUTE_WORKFLOW,
         INTAKE_WORKFLOW,
+        MODEL_REFUSED,
         REFUSED,
         STATE,
         Checked,
@@ -56,6 +59,9 @@ ISSUER_CHECK = timedelta(minutes=1)  # weeks of waiting in operation; every minu
 REMINDERS = (72, 24, 4)  # hours before the deadline, while a run awaits approval
 # A start refused for these: the dispute is closed at the processor.
 CLOSED = ("not_open", "deadline_passed")
+# The limits a start refused for waits out, by name; the budget per dispute doesn't clear.
+LIMITS = {"daily": "daily budget", "monthly": "monthly budget", "rate": "rate limit"}
+RATE_WAIT = timedelta(minutes=1)
 
 
 @workflow.defn(name=INTAKE_WORKFLOW)
@@ -154,6 +160,12 @@ class DisputeWorkflow:
                 if _refusal(exc) in ("running", "fate_unknown"):  # settled after a wait
                     self._set("settling", _message(exc))
                     await workflow.sleep(SETTLE_WAIT)
+                    continue
+                waiting = _limit(exc, workflow.now())
+                if waiting is not None:  # tried again once it clears, or at the deadline
+                    name, until = waiting
+                    self._set("waiting_limit", f"{request.merchant}'s {name}", retry_at=until)
+                    await workflow.sleep(max(until - workflow.now(), timedelta(seconds=1)))
                     continue
                 closed = _refusal(exc) in CLOSED
                 return await self._close(f"not started: {_message(exc)}", forget=closed)
@@ -264,14 +276,21 @@ class DisputeWorkflow:
                 pass
             await workflow.sleep(ISSUER_CHECK)
 
-    def _set(self, phase: str, detail: str = "", **changes: str | None) -> None:
+    def _set(
+        self,
+        phase: str,
+        detail: str = "",
+        retry_at: datetime | None = None,
+        **changes: str | None,
+    ) -> None:
         thread_id = changes.get("thread_id", self._state.thread_id)
         deadline = changes.get("deadline", self._state.deadline)
         reminder, hours = (None, None)
         if phase == "awaiting_decision" and self._reminders:
             at, hours = self._reminders[0]
             reminder = at.isoformat()
-        self._state = State(phase, thread_id, deadline, detail, reminder, hours)
+        retry = retry_at.isoformat() if retry_at is not None else None
+        self._state = State(phase, thread_id, deadline, detail, reminder, hours, retry)
 
     async def _close(self, why: str, forget: bool = False) -> str:
         """Closes the workflow; with `forget`, the dispute is closed at the processor, and
@@ -295,6 +314,31 @@ def _refusal(exc: ActivityError) -> str | None:
     if isinstance(cause, ApplicationError) and cause.type == REFUSED and cause.details:
         return str(cause.details[0])
     return None
+
+
+def _limit(exc: ActivityError, now: datetime) -> tuple[str, datetime] | None:
+    """For a start refused for a limit that clears with time: its name, and when to try
+    again: when it clears (a minute past the next midnight UTC for the daily budget, past
+    the next month's start for the monthly, a minute for the rate), or a second past the
+    dispute's deadline if that comes first. None for any other refusal."""
+    cause = exc.cause
+    if not (isinstance(cause, ApplicationError) and cause.type == MODEL_REFUSED):
+        return None
+    details = [*cause.details, None, None, None]
+    limit, deadline = details[1], details[2]
+    if limit not in LIMITS:
+        return None
+    today = datetime(now.year, now.month, now.day, tzinfo=UTC)
+    if limit == "daily":
+        until = today + timedelta(days=1, minutes=1)
+    elif limit == "monthly":
+        first = datetime(now.year + now.month // 12, now.month % 12 + 1, 1, tzinfo=UTC)
+        until = first + timedelta(minutes=1)
+    else:
+        until = now + RATE_WAIT
+    if isinstance(deadline, str):
+        until = min(until, datetime.fromisoformat(deadline) + timedelta(seconds=1))
+    return LIMITS[limit], until
 
 
 def _message(exc: ActivityError) -> str:

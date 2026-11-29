@@ -96,11 +96,13 @@ Meter = Callable[[CallRecord], Awaitable[None]]
 class GatewayError(Exception):
     """unknown_route, unknown_tenant, and invalid_request are the caller's to fix;
     budget_exceeded and rate_limited are the tenant's limits; unavailable means every target
-    failed; interrupted means a stream failed after output had been sent."""
+    failed; interrupted means a stream failed after output had been sent. `limit` says which
+    of the tenant's limits refused the call: daily, monthly, dispute, or rate."""
 
-    def __init__(self, message: str, kind: GatewayErrorKind):
+    def __init__(self, message: str, kind: GatewayErrorKind, limit: str | None = None):
         super().__init__(message)
         self.kind = kind
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -384,12 +386,14 @@ class Executor:
             try:
                 await self._budgets.check(tenant_id, tenant, context.dispute_id)
             except LimitReached as exc:
-                raise GatewayError(str(exc), "budget_exceeded") from exc
+                raise GatewayError(str(exc), "budget_exceeded", exc.limit) from exc
         if self._rate_limiter is not None and not await self._rate_limiter.allow(
             tenant_id, tenant.calls_per_minute
         ):
             raise GatewayError(
-                f"{tenant_id} is over {tenant.calls_per_minute} calls a minute", "rate_limited"
+                f"{tenant_id} is over {tenant.calls_per_minute} calls a minute",
+                "rate_limited",
+                "rate",
             )
         # A span per call, ended when it's metered; its trace is metered too.
         span = TRACER.start_span(

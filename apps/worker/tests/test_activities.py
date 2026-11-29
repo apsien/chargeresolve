@@ -20,8 +20,9 @@ from temporalio.testing import ActivityEnvironment
 
 from chargeresolve_agents.rounds import Rounds, _config
 from chargeresolve_agents.wiring import Wired
-from chargeresolve_agents.workflow import REFUSED, Checked, Decide, Ran
+from chargeresolve_agents.workflow import MODEL_REFUSED, REFUSED, Checked, Decide, Ran
 from chargeresolve_db.models import Decision, DisputeRun
+from chargeresolve_domain.errors import ModelRefused
 from chargeresolve_worker.activities import DisputeActivities
 
 pytestmark = pytest.mark.anyio
@@ -197,3 +198,24 @@ async def test_forgetting_a_dispute_deletes_its_checkpoints(engine: AsyncEngine)
     assert (await w.rounds._graph.aget_state(_config(RUN_1))).values == {}
     run = await w.rounds.latest(DISPUTE_ID)
     assert run is not None and run.status == "awaiting_approval"  # the record stays
+
+
+async def test_a_start_refused_for_a_limit_carries_the_limit_and_the_deadline(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = World(engine)
+
+    async def refused(dispute_id: str) -> None:
+        raise ModelRefused("budget_exceeded", "the daily budget is used up", "daily")
+
+    monkeypatch.setattr(w.rounds, "start_round", refused)
+
+    with pytest.raises(ApplicationError) as caught:
+        await w.env.run(w.activities.start_round, MERCHANT, DISPUTE_ID)
+
+    assert caught.value.type == MODEL_REFUSED and caught.value.non_retryable
+    assert caught.value.details == (
+        "budget_exceeded",
+        "daily",
+        w.processor.due.isoformat(),
+    )

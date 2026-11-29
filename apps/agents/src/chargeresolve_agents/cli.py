@@ -182,6 +182,9 @@ def _phase(state: State) -> str:
         return f"resuming {run}: {state.detail}"
     if state.phase == "settling":
         return f"settling: {state.detail}"
+    if state.phase == "waiting_limit" and state.retry_at:
+        at = datetime.fromisoformat(state.retry_at).astimezone().strftime("%Y-%m-%d %H:%M")
+        return f"waiting for {state.detail}: tries again at {at}"
     return f"running a round {run}".rstrip()
 
 

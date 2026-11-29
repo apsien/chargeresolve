@@ -37,9 +37,10 @@ SPEND_MAX_AGE_S = 5.0
 
 
 class LimitReached(Exception):
-    def __init__(self, message: str, kind: str):
+    def __init__(self, message: str, kind: str, limit: str):
         super().__init__(message)
         self.kind = kind  # budget_exceeded or rate_limited
+        self.limit = limit  # daily, monthly, dispute (the budget per dispute), or rate
 
 
 class Spend(Protocol):
@@ -130,6 +131,7 @@ class BudgetGuard:
                 f"{tenant_id}'s budget of ${budget.hard_usd} for dispute {dispute_id} is used "
                 f"up (${spent:.2f} spent)",
                 "budget_exceeded",
+                "dispute",
             )
         key = (tenant_id, f"dispute {dispute_id}", "")
         if budget.soft_usd is not None and spent >= budget.soft_usd and key not in self._warned:
@@ -152,6 +154,7 @@ class BudgetGuard:
                 f"{tenant_id}'s {period} budget of ${budget.hard_usd} is used up "
                 f"(${spent:.2f} spent)",
                 "budget_exceeded",
+                period,
             )
         key = (tenant_id, period, start.isoformat())
         if budget.soft_usd is not None and spent >= budget.soft_usd and key not in self._warned:

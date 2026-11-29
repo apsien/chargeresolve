@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pydantic import BaseModel
 
 import chargeresolve_telemetry as telemetry
-from chargeresolve_agents.chat_model import DISPUTE, NAMES, GatewayChatModel
+from chargeresolve_agents.chat_model import DISPUTE, NAMES, GatewayChatModel, _gateway_error
 from chargeresolve_domain.errors import ModelRefused, ModelUnavailable
 from chargeresolve_gateway.main import create_app
 from chargeresolve_gateway.settings import Settings
@@ -246,3 +246,17 @@ async def test_a_call_sends_the_rounds_known_names_for_langfuse() -> None:
         await gateway.model().ainvoke([HumanMessage("No names known")])
 
     assert [r.context.mask for r in gateway.harness.metered] == [("J. Rivera",), ()]
+
+
+def test_a_refusal_for_a_limit_carries_the_limit() -> None:
+    body = {"error": {"type": "budget_exceeded", "message": "used up", "limit": "monthly"}}
+    budget = _gateway_error(httpx2.Response(429, json=body))
+    other = _gateway_error(
+        httpx2.Response(403, json={"error": {"type": "unknown_tenant", "message": "?"}})
+    )
+
+    assert isinstance(budget, ModelRefused) and (budget.kind, budget.limit) == (
+        "budget_exceeded",
+        "monthly",
+    )
+    assert isinstance(other, ModelRefused) and other.limit is None

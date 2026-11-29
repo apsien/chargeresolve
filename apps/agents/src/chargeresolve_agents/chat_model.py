@@ -261,11 +261,13 @@ def _assistant_blocks(message: AIMessage) -> list[Json]:
 
 
 def _gateway_error(response: httpx2.Response) -> Exception:
+    limit: str | None = None
     try:
         error = response.json()["error"]
         kind, text = str(error["type"]), str(error["message"])
-    except (ValueError, KeyError, TypeError):
+        limit = str(error["limit"]) if error.get("limit") else None
+    except (ValueError, KeyError, TypeError, AttributeError):
         kind, text = "error", response.text[:200]
     if kind in UNAVAILABLE or response.status_code >= 500:
         return ModelUnavailable(f"{kind}: {text}")
-    return ModelRefused(kind, text)
+    return ModelRefused(kind, text, limit)
