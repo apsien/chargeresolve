@@ -72,12 +72,15 @@ def sign_in(urls: dict[str, str], user: str, password: str) -> httpx2.Client:
 
 
 def check_console(urls: dict[str, str], password: str) -> None:
-    with sign_in(urls, "sam", password) as client:
+    client = sign_in(urls, "sam", password)
+    try:
         queue = client.get(f"{urls['web']}/console/{MERCHANT}?show=all")
         assert queue.status_code == 200, queue.status_code
         assert "Sam Rivera" in queue.text, "not signed in as sam"
         disputes = set(re.findall(r'data-dispute="(dp_\d+)"', queue.text))
         assert len(disputes) >= 30, f"{len(disputes)} disputes in the queue"
+    finally:
+        client.close()
 
 
 def main() -> int:
