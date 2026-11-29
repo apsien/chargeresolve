@@ -23,3 +23,8 @@ apps/web/test-results
 apps/web/playwright-report
 docs
 infra
+# The observability image's configuration, alert rules, and dashboards
+# (infra/docker/observability.Dockerfile).
+!infra/observability
+!infra/compose/prometheus/rules
+!infra/compose/grafana/dashboards

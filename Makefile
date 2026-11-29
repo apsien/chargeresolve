@@ -7,7 +7,8 @@ ALEMBIC := uv run alembic -c libs/db/alembic.ini
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support run-stripe run-worker run-api run-web web-install open-dispute stripe-seed \
 	mcp-pin smoke-llm rules rules-eval evals evals-gate judge-check lint fmt typecheck test \
-	web-check check-rules images check-images check
+	web-check check-rules images check-images check-terraform aws-bootstrap aws-shared \
+	aws-api-keys aws-push aws-up aws-smoke aws-status aws-open-dispute aws-down check
 
 install: web-install
 	uv sync
@@ -164,10 +165,12 @@ images:
 	done
 	docker build -q -f infra/docker/web.Dockerfile --target web --build-arg VERSION=$(VERSION) \
 		-t chargeresolve-web:local -t chargeresolve-web:$(VERSION) .
+	docker build -q -f infra/docker/observability.Dockerfile --build-arg VERSION=$(VERSION) \
+		-t chargeresolve-observability:local -t chargeresolve-observability:$(VERSION) .
 
 # Each image: not root, a health check (servers), its version, no secrets, and its code starts.
 check-images:
-	uv run python infra/docker/check_images.py $(PYTHON_IMAGES) web
+	uv run python infra/docker/check_images.py $(PYTHON_IMAGES) web observability
 
 # The alerts: Prometheus's own checks of its configuration and rules, and the tests in
 # infra/compose/prometheus/tests (with Prometheus's image; needs Docker).
@@ -177,4 +180,45 @@ check-rules:
 	$(PROMTOOL) check config prometheus.yml
 	$(PROMTOOL) test rules tests/alerts_test.yml
 
-check: lint typecheck test web-check check-rules
+# AWS (DESIGN.md section 12.3), with the AWS CLI profile `aws login` signed in
+# (CHARGERESOLVE_AWS_PROFILE, default chargeresolve, never an AWS_PROFILE already in the
+# shell; region us-east-2). PROFILE: demo, staging, or
+# production. Each costs money while it runs: make aws-down PROFILE=… when done.
+aws-bootstrap:
+	AWS_PROFILE=$${CHARGERESOLVE_AWS_PROFILE:-chargeresolve} AWS_REGION=us-east-2 infra/terraform/bootstrap.sh
+
+aws-shared:
+	infra/terraform/aws.sh shared
+
+aws-api-keys:
+	infra/terraform/aws.sh api-keys
+
+aws-push:
+	infra/terraform/aws.sh push
+
+aws-up:
+	infra/terraform/aws.sh up $(PROFILE)
+
+aws-smoke:
+	infra/terraform/aws.sh smoke $(PROFILE)
+
+aws-status:
+	infra/terraform/aws.sh status $(PROFILE)
+
+# A dispute on the environment's simulated processor (SCENARIO and DUE_IN as make open-dispute).
+aws-open-dispute:
+	infra/terraform/aws.sh open $(PROFILE) $(SCENARIO) $(DUE_IN)
+
+aws-down:
+	infra/terraform/aws.sh down $(PROFILE)
+
+# The Terraform's formatting and validity (no AWS calls; its own data folder, apart from the
+# one make aws-* uses).
+check-terraform:
+	terraform fmt -check -recursive infra/terraform
+	for dir in shared env; do \
+		TF_DATA_DIR=.terraform/check terraform -chdir=infra/terraform/$$dir init -backend=false -input=false >/dev/null && \
+		TF_DATA_DIR=.terraform/check terraform -chdir=infra/terraform/$$dir validate -no-color || exit 1; \
+	done
+
+check: lint typecheck test web-check check-rules check-terraform

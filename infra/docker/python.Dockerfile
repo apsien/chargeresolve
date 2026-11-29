@@ -38,8 +38,10 @@ FROM workspace AS build-api
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --package chargeresolve-api
 FROM workspace AS build-worker
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --package chargeresolve-worker
+# Every package: the one-off tasks use the database's, the processor's (with the store's,
+# carrier's, and support's), and the agents'.
 FROM workspace AS build-migrate
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --package chargeresolve-db
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --all-packages
 
 FROM ${PYTHON_IMAGE} AS runtime
 RUN useradd --create-home --uid 10001 chargeresolve
@@ -137,8 +139,20 @@ COPY apps/worker apps/worker
 USER chargeresolve
 CMD ["python", "-m", "chargeresolve_worker"]
 
-# A one-off task: the database's migrations (DATABASE_URL from the environment).
+# The one-off tasks (make aws-up), each run with its own command: the simulated systems'
+# databases (python -m chargeresolve_db.databases), the migrations (the default), the
+# merchants, the seed, and the networks' rules. Settings from the environment.
 FROM runtime AS migrate
 COPY --from=build-migrate /app/.venv .venv
+COPY apps/agents apps/agents
+COPY apps/store apps/store
+COPY apps/carrier apps/carrier
+COPY apps/support apps/support
+COPY apps/processor apps/processor
+COPY apps/stripe_bridge apps/stripe_bridge
+COPY apps/gateway apps/gateway
+COPY apps/api apps/api
+COPY apps/worker apps/worker
+COPY evals evals
 USER chargeresolve
 CMD ["alembic", "-c", "libs/db/alembic.ini", "upgrade", "head"]

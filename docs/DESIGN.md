@@ -1372,3 +1372,26 @@ GitHub Actions (`.github/workflows/ci.yml`) on every push and pull request, in a
 
 Third-party actions are pinned to a full commit, each release at least two weeks old when pinned, never a tag that can move.
 
+### 12.3 AWS
+
+ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend limit, and IAM), in `us-east-2`, managed by Terraform (`infra/terraform`) with its state in the account's bucket `chargeresolve-tfstate-<account>`.
+
+**Shared** (`infra/terraform/shared`, applied once; outlives the environments): an ECR repository per image (tags immutable, so a commit's tag always means the same image; the last 10 kept), the DNS zone `chargeresolve.appliedaieng.com` (delegated from the domain's registrar by four NS records), the secret holding the model API keys (filled from `.env` by `make aws-api-keys`, never through Terraform's state), and GitHub's OIDC provider with two roles, trusting only ChargeResolve's repository: pushing images (runs on main) and deploying (the staging and production GitHub environments).
+
+**An environment** (`infra/terraform/env`, one per profile in `infra/terraform/environments`):
+- the network (public subnets; private ones behind NAT gateways in production);
+- Postgres (RDS, with the simulated systems' databases beside ChargeResolve's) and Redis (ElastiCache, for the gateway), single-zone except in production;
+- an ECS cluster on Fargate (ARM): the gateway, store, processor, carrier, support, API, worker, and console from ECR; Temporal, Keycloak, and Mailpit from their public images; the operations stack (section 11) as one task without Langfuse, its traces in Tempo; the services finding each other by name in a private namespace (Cloud Map);
+- the secrets, generated per environment in Secrets Manager, each service reading only its own;
+- the public addresses: CloudFront in front of one load balancer, which takes traffic only from CloudFront, with one certificate for the environment's names: the console on `<domain>`, the API (and Grafana and Mailpit under it) on `api.<domain>`, sign-in on `auth.<domain>`.
+
+| Environment | Console | Shape |
+|---|---|---|
+| demo | https://demo.chargeresolve.appliedaieng.com | one of each service on Fargate Spot, no NAT gateways |
+| staging | https://staging.chargeresolve.appliedaieng.com | as demo, on regular Fargate |
+| production | https://chargeresolve.appliedaieng.com | two of each stateless service (up to six on CPU), private subnets, standbys in a second zone |
+
+**`make aws-up PROFILE=…`** creates or updates an environment: Terraform with every service stopped; one-off tasks on the `migrate` image (the simulated systems' databases, the migrations, the merchants, the seed); every service but the worker; the seeded disputes recorded (`chargeresolve poll`) so intake doesn't start a round on each, and the networks' rules embedded; then the worker. **`make aws-smoke`** checks it through its public addresses (health, a refused request without a token, signing in as `sam` through Keycloak's form, the queue). **`make aws-down`** destroys it and checks nothing billable is left. Each environment costs money only while it exists.
+
+Deployed realms leave out the local client that gives tokens for a password (section 10.8); the demo users have one generated password per environment, in Secrets Manager.
+

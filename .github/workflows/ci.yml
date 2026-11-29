@@ -53,6 +53,24 @@ jobs:
       # The alerts: Prometheus's checks of its configuration and rules, and the alerts' tests.
       - run: make check-rules
 
+  # The Terraform's formatting and validity (make check-terraform; no AWS calls).
+  terraform:
+    runs-on: ubuntu-latest
+    env:
+      TERRAFORM_VERSION: 1.17.1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Terraform ${{ env.TERRAFORM_VERSION }} (HashiCorp's release, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://releases.hashicorp.com/terraform/$TERRAFORM_VERSION"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep linux_amd64 "terraform_${TERRAFORM_VERSION}_SHA256SUMS" | sha256sum -c
+          unzip -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: make check-terraform
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -83,9 +101,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [gateway, store, processor, carrier, support, stripe, api, worker, migrate, web]
+        image: [gateway, store, processor, carrier, support, stripe, api, worker, migrate, web, observability]
     env:
-      DOCKERFILE: ${{ matrix.image == 'web' && 'infra/docker/web.Dockerfile' || 'infra/docker/python.Dockerfile' }}
+      DOCKERFILE: ${{ matrix.image == 'web' && 'infra/docker/web.Dockerfile' || matrix.image == 'observability' && 'infra/docker/observability.Dockerfile' || 'infra/docker/python.Dockerfile' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: version
