@@ -84,8 +84,11 @@ resource "aws_lb" "this" {
 }
 
 resource "aws_lb_target_group" "this" {
-  for_each             = var.targets
-  name                 = "${var.name}-${each.key}"
+  for_each = var.targets
+  # At most 32 characters: chargeresolve-production-keycloak would be 33, so a name that long
+  # starts with cr- instead (the others, demo's and staging's included, keep theirs).
+  name = (length("${var.name}-${each.key}") <= 32 ? "${var.name}-${each.key}"
+  : "${replace(var.name, "chargeresolve-", "cr-")}-${each.key}")
   port                 = each.value.port
   protocol             = "HTTP"
   target_type          = "ip"
