@@ -335,6 +335,12 @@ module "temporal" {
     POSTGRES_TLS_ENABLED                   = "true"
     POSTGRES_TLS_DISABLE_HOST_VERIFICATION = "true"
     SQL_TLS_ENABLED                        = "true"
+    # Fewer connections than its defaults (20 per store, kept open while idle), which with
+    # ChargeResolve's services took a db.t4g.micro (about 80) to its limit.
+    SQL_MAX_CONNS          = "10"
+    SQL_MAX_IDLE_CONNS     = "2"
+    SQL_VIS_MAX_CONNS      = "5"
+    SQL_VIS_MAX_IDLE_CONNS = "1"
   }
   secrets            = { POSTGRES_PWD = "${local.secret_ref.db}:password::" }
   secret_arns        = [local.secret_ref.db]
