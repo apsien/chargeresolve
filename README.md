@@ -57,10 +57,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    S[Supervisor] --> O[Order]
-    S --> SH[Shipping]
-    S --> C[Conversations]
-    S --> H[History]
+    S[Supervisor] --> O[Order agent]
+    S --> SH[Shipping agent]
+    S --> C[Conversations<br/>agent]
+    S --> H[History and<br/>fraud agent]
     O & SH & C & H --> RU[Rules, in code]
     RU --> AS{Assessor:<br/>fight or accept?}
     AS -->|fight| NR[Network rules<br/>RAG]
