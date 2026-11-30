@@ -33,26 +33,18 @@ It is built end to end: multiple agents orchestrated with LangGraph, tools serve
 
 When a customer disputes a payment, their bank (the **issuer**) takes the money back from the merchant at once, and the merchant's **payment processor** opens a **dispute** with a **reason code** and a deadline. Before the deadline the merchant either **fights** (submits evidence) or **accepts** (concedes). The evidence that wins depends on the reason code, and it's spread over several systems, which is the work ChargeResolve does.
 
+**A dispute's lifetime** (Temporal, weeks):
+
 ```mermaid
-flowchart LR
-    P[Processor:<br/>new dispute] --> I[Intake<br/>every 2 min]
-    I --> W[The dispute's workflow<br/>Temporal]
-    W --> S
-    subgraph R [A round: LangGraph]
-        S[Supervisor] --> E1[Order agent]
-        S --> E2[Shipping agent]
-        S --> E3[Conversations agent]
-        S --> E4[History and<br/>fraud agent]
-        E1 & E2 & E3 & E4 --> RU[Rules<br/>in code]
-        RU --> AS[Assessor:<br/>fight or accept]
-        AS -->|fight| NR[Network rules<br/>RAG] --> WR[Writer] --> RV[Reviewer]
-        RV -->|fixes| WR
-    end
-    RV --> A{Analyst<br/>approves?}
-    AS -->|accept| A
-    A -->|approve| SUB[Submit or accept<br/>once, in code]
-    SUB --> WAIT[Wait for the<br/>issuer's decision]
-    WAIT --> OUT[Won or lost]
+flowchart TD
+    P[The processor opens a dispute] --> I[Intake finds it<br/>every 2 minutes]
+    I --> W[The dispute's workflow starts]
+    W --> R[A round runs<br/>see below]
+    R --> A{The analyst decides}
+    A -->|approve| S[Code submits or accepts<br/>once]
+    A -->|drop| R
+    S --> D[The issuer decides]
+    D --> O[Won or lost]
 ```
 
 1. **Intake**, on a Temporal schedule, finds each new dispute at the merchant's processor and starts a workflow for it, named by the dispute so it never has two.
@@ -60,6 +52,26 @@ flowchart LR
 3. **The analyst** approves, edits, or overrules in the console. Where the merchant's policy allows it, a clean draft is submitted without a person.
 4. **Code submits or accepts**, exactly once. No agent has a tool that moves money.
 5. **The workflow waits** for the issuer's decision, sends reminders before the deadline, starts a second round where the processor allows one, and records the outcome.
+
+**A round** (LangGraph, minutes):
+
+```mermaid
+flowchart TD
+    S[Supervisor] --> O[Order]
+    S --> SH[Shipping]
+    S --> C[Conversations]
+    S --> H[History]
+    O & SH & C & H --> RU[Rules, in code]
+    RU --> AS{Assessor:<br/>fight or accept?}
+    AS -->|fight| NR[Network rules<br/>RAG]
+    NR --> WR[Writer]
+    WR --> RV[Reviewer]
+    RV -->|fixes| WR
+    RV --> P([Pause for the analyst])
+    AS -->|accept| P
+```
+
+The supervisor chooses the evidence agents, which run in parallel; code checks the evidence against the reason code's rules; the assessor recommends; for a fight, the writer drafts with the networks' rules and the reviewer checks it until it passes.
 
 Five reason codes are handled: `product_not_received`, `credit_not_processed`, `product_unacceptable`, `fraudulent`, and `duplicate`.
 
