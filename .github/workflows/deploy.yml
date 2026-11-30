@@ -1,0 +1,18 @@
+# A placeholder, so GitHub lists "Deploy to staging" and it can be started by hand: GitHub starts a
+# workflow by hand only if its file is on the default branch. The real workflow comes with
+# 7C (feat/deploy); until it's merged, start it with --ref feat/deploy.
+name: Deploy to staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Run this workflow from the branch that has it: gh workflow run deploy.yml --ref feat/deploy"
+          exit 1
