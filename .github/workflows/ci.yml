@@ -95,15 +95,23 @@ jobs:
   # Each image (infra/docker) built for x86 (this runner), checked (make check-images), and
   # scanned with Trivy: vulnerabilities (fails on a critical one that has a fix, lists the
   # high ones) and secrets in ChargeResolve's own files (installed packages and the base
-  # system are left out: third-party code ships test keys and look-alikes).
+  # system are left out: third-party code ships test keys and look-alikes). On main, then
+  # built for x86 and ARM and pushed to ECR with the commit's tag, for the Deploy workflow
+  # (the push role, through GitHub's OIDC token; DESIGN.md section 12.4).
   images:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # the OIDC token for AWS (pushing on main)
     strategy:
       fail-fast: false
       matrix:
         image: [gateway, store, processor, carrier, support, stripe, api, worker, migrate, web, observability]
     env:
       DOCKERFILE: ${{ matrix.image == 'web' && 'infra/docker/web.Dockerfile' || matrix.image == 'observability' && 'infra/docker/observability.Dockerfile' || 'infra/docker/python.Dockerfile' }}
+      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != '' }}
+      AWS_REGION: us-east-2
+      REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-2.amazonaws.com
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: version
@@ -145,6 +153,35 @@ jobs:
           skip-dirs: /app/.venv,/app/apps/web/node_modules,/usr,/lib,/var,/etc,/opt
           exit-code: "1"
           skip-setup-trivy: true
+      - if: env.PUSH == 'true'
+        uses: ./.github/actions/aws-credentials
+        with:
+          role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chargeresolve-github-push
+          region: ${{ env.AWS_REGION }}
+      # ECR's tags can't be overwritten: a re-run of the same commit pushes nothing.
+      - id: pushed
+        if: env.PUSH == 'true'
+        run: |
+          if aws ecr describe-images --repository-name "chargeresolve-${{ matrix.image }}" \
+              --image-ids "imageTag=${{ steps.version.outputs.short }}" >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+      - if: env.PUSH == 'true' && steps.pushed.outputs.already != 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+      - name: Build for x86 and ARM, and push
+        if: env.PUSH == 'true' && steps.pushed.outputs.already != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          target: ${{ matrix.image }}
+          build-args: VERSION=${{ steps.version.outputs.short }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.REGISTRY }}/chargeresolve-${{ matrix.image }}:${{ steps.version.outputs.short }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
   # The evals' gate (make evals-gate: 5 cases and an adversarial one, about $0.30 a run),
   # against the real models through ChargeResolve's own services, started here as locally.

@@ -1,18 +1,43 @@
-# A placeholder, so GitHub lists "Deploy to staging" and it can be started by hand: GitHub starts a
-# workflow by hand only if its file is on the default branch. The real workflow comes with
-# 7C (feat/deploy); until it's merged, start it with --ref feat/deploy.
+# Deploys a commit's images (pushed to ECR by CI on main) to staging and smoke-tests it
+# (DESIGN.md section 12.4); Promote to production then takes the same commit to production.
+# Started by hand: environments are created on demand (make aws-up does the same locally), so
+# the first run creates staging and later runs update it; the Destroy workflow takes it down.
+# Rolling back is running this with an earlier commit, then Promote.
+# Needs the repository variable AWS_ACCOUNT_ID and the deploy role (infra/terraform/shared).
 name: Deploy to staging
 
 on:
   workflow_dispatch:
+    inputs:
+      commit:
+        description: "Image tag: a commit on main, 7 characters (empty: the branch's latest)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
-  placeholder:
+  tag:
     runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.tag.outputs.value }}
     steps:
-      - run: |
-          echo "Run this workflow from the branch that has it: gh workflow run deploy.yml --ref feat/deploy"
-          exit 1
+      - id: tag
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          commit="$(tr -d '[:space:]' <<<"$COMMIT")"  # a pasted commit can bring a space along
+          echo "value=${commit:-${GITHUB_SHA::7}}" >> "$GITHUB_OUTPUT"
+
+  staging:
+    needs: tag
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: staging
+      tag: ${{ needs.tag.outputs.value }}
