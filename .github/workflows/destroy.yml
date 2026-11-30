@@ -1,0 +1,53 @@
+# Destroys an environment the Deploy to staging or Promote to production workflows created,
+# then checks nothing billable is left (make aws-down does the same locally; demo is brought up
+# and down only from there). Started by hand; runs in the environment's GitHub environment,
+# which the deploy role trusts.
+name: Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to destroy
+        required: true
+        type: choice
+        options: [staging, production]
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-2
+  TERRAFORM_VERSION: 1.17.1
+
+jobs:
+  destroy:
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Terraform ${{ env.TERRAFORM_VERSION }} (HashiCorp's release, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://releases.hashicorp.com/terraform/$TERRAFORM_VERSION"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep linux_amd64 "terraform_${TERRAFORM_VERSION}_SHA256SUMS" | sha256sum -c
+          unzip -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/aws-credentials
+        with:
+          role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chargeresolve-github-deploy
+          region: ${{ env.AWS_REGION }}
+          duration-seconds: "7200"
+      - name: Destroy ${{ inputs.environment }}
+        env:
+          AUTO_APPROVE: "1"
+          IMAGE_TAG: unused  # destroying needs no images; the variable must still be set
+        run: infra/terraform/aws.sh down ${{ inputs.environment }}

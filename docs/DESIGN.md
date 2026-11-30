@@ -1395,3 +1395,16 @@ ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend l
 
 Deployed realms leave out the local client that gives tokens for a password (section 10.8); the demo users have one generated password per environment, in Secrets Manager.
 
+
+### 12.4 Deploying from GitHub
+
+Staging and production are deployed by GitHub workflows, each started by hand (Actions → the workflow → Run workflow); demo stays on the developer's machine (`make aws-up`/`aws-down PROFILE=demo`). No AWS keys are stored in GitHub: each job exchanges its GitHub OIDC token for a role's short-lived credentials (`.github/actions/aws-credentials`, with the AWS CLI), and the roles trust only this repository (section 12.3, shared):
+- **CI on main** (the push role, trusted for `main`): after an image's checks and scans, it is built for x86 and ARM and pushed to ECR tagged with the commit (7 characters). ECR's tags can't be overwritten, so a re-run of the same commit pushes nothing. Branches build and check the images without pushing.
+- **Deploy to staging** (`deploy.yml`; the deploy role, trusted for the GitHub environments `staging` and `production`): a commit's images (main's latest by default) are checked to exist, then `aws.sh up staging` creates or updates staging with them, and `aws.sh smoke staging` checks it.
+- **Promote to production** (`promote.yml`): starting it is the approval. It deploys a commit only if staging runs it (its API's `/healthz` reports the commit, so its smoke test passed), then smoke-tests production. The first run creates production.
+- **Rolling back** is deploying an earlier commit: Deploy to staging with it, then Promote.
+- **Destroy** (`destroy.yml`): takes staging or production down and checks nothing billable is left, as `make aws-down`.
+
+The deploys and Destroy share one concurrency group, so only one changes AWS at a time. Each downloads Terraform from HashiCorp and checks its checksum. They need the repository variable `AWS_ACCOUNT_ID` and the two GitHub environments, which have no protection rules (required reviewers need a paid plan for a private repository).
+
+Alerts reach each environment's Mailpit inbox (section 11), production's included: there is no pager; a real receiver (email through SES, Slack) is a change to Alertmanager's configuration.

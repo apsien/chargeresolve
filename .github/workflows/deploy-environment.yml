@@ -1,0 +1,73 @@
+# One environment's deploy, for the Deploy to staging and Promote to production workflows: the
+# images exist, for production staging runs the same commit, `aws.sh up` creates or updates the
+# environment with them, and the smoke test checks it. The job runs in the GitHub environment
+# of that name, which the deploy role trusts (infra/terraform/shared).
+name: Deploy an environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-2
+  TERRAFORM_VERSION: 1.17.1
+
+jobs:
+  deploy:
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Terraform ${{ env.TERRAFORM_VERSION }} (HashiCorp's release, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://releases.hashicorp.com/terraform/$TERRAFORM_VERSION"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -sSfO "$base/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+          grep linux_amd64 "terraform_${TERRAFORM_VERSION}_SHA256SUMS" | sha256sum -c
+          unzip -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: ./.github/actions/aws-credentials
+        with:
+          role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chargeresolve-github-deploy
+          region: ${{ env.AWS_REGION }}
+          duration-seconds: "7200"
+      - name: The images exist
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          for image in gateway store processor carrier support api worker migrate web observability; do
+            aws ecr describe-images --repository-name "chargeresolve-$image" \
+              --image-ids "imageTag=$TAG" >/dev/null ||
+              { echo "No chargeresolve-$image:$TAG in ECR (pushed by CI on main)"; exit 1; }
+          done
+      # Promotion: only a commit that staging is running (and so passed its smoke test).
+      - name: Staging runs ${{ inputs.tag }}
+        if: inputs.environment == 'production'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          staging="$(infra/terraform/aws.sh version staging)"
+          [[ "$staging" == "$TAG" ]] ||
+            { echo "Staging runs '${staging:-nothing}', not $TAG: deploy it to staging first (Deploy to staging)"; exit 1; }
+      - name: Deploy to ${{ inputs.environment }}
+        env:
+          AUTO_APPROVE: "1"
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: infra/terraform/aws.sh up ${{ inputs.environment }}
+      - name: Smoke test
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+        run: infra/terraform/aws.sh smoke ${{ inputs.environment }}

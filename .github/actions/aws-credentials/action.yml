@@ -1,0 +1,39 @@
+# Short-lived AWS credentials for a job, without stored keys: the job's GitHub OIDC token is
+# exchanged for a role's credentials (the roles and their trust: infra/terraform/shared). Uses
+# only the AWS CLI on GitHub's runners. The job needs `permissions: id-token: write`.
+name: AWS credentials
+description: Assume an AWS role with the job's GitHub OIDC token
+inputs:
+  role-arn:
+    description: The role to assume
+    required: true
+  region:
+    description: The AWS region
+    required: true
+  duration-seconds:
+    description: How long the credentials last (at most the role's maximum)
+    default: "3600"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ROLE_ARN: ${{ inputs.role-arn }}
+        DURATION: ${{ inputs.duration-seconds }}
+        REGION: ${{ inputs.region }}
+      run: |
+        set -euo pipefail
+        token="$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)"
+        read -r key secret session < <(aws sts assume-role-with-web-identity \
+          --role-arn "$ROLE_ARN" --role-session-name "github-$GITHUB_RUN_ID" \
+          --web-identity-token "$token" --duration-seconds "$DURATION" --region "$REGION" \
+          --query 'Credentials.[AccessKeyId, SecretAccessKey, SessionToken]' --output text)
+        echo "::add-mask::$secret"
+        echo "::add-mask::$session"
+        {
+          echo "AWS_ACCESS_KEY_ID=$key"
+          echo "AWS_SECRET_ACCESS_KEY=$secret"
+          echo "AWS_SESSION_TOKEN=$session"
+          echo "AWS_REGION=$REGION"
+        } >> "$GITHUB_ENV"

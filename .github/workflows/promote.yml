@@ -1,0 +1,42 @@
+# The manual promotion to production (DESIGN.md section 12.4): starting it is the approval. It
+# deploys a commit only if staging runs that commit (Deploy to staging put it there and its
+# smoke test passed), then smoke-tests production. The first run creates production; the
+# Destroy workflow takes it down. (GitHub's required reviewers would pause one workflow
+# instead, but need a paid plan for a private repository.)
+name: Promote to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Image tag: the commit staging runs, 7 characters (empty: the branch's latest)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.tag.outputs.value }}
+    steps:
+      - id: tag
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          commit="$(tr -d '[:space:]' <<<"$COMMIT")"  # a pasted commit can bring a space along
+          echo "value=${commit:-${GITHUB_SHA::7}}" >> "$GITHUB_OUTPUT"
+
+  production:
+    needs: tag
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: production
+      tag: ${{ needs.tag.outputs.value }}

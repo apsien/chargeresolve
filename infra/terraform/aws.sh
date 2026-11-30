@@ -13,6 +13,7 @@
 #   aws.sh open <profile> [scenario] [due-in]
 #                                 open a dispute on its simulated processor, as make open-dispute locally
 #   aws.sh status <profile>       its addresses and services
+#   aws.sh version <profile>      the commit it runs (its API's /healthz), or nothing
 #   aws.sh down <profile>         destroy it, then check nothing billable is left
 #
 # AUTO_APPROVE=1 applies and destroys without Terraform's prompt.
@@ -122,8 +123,8 @@ for name, url in json.load(sys.stdin).items():
       aws ecs describe-services --cluster "$cluster" --services $batch \
         --query 'services[].[serviceName, runningCount, desiredCount]' --output text
     done | awk '{printf "  %-13s %s of %s running\n", $1, $2, $3}'
-  echo "Demo users' password: aws secretsmanager get-secret-value --profile $AWS_PROFILE --region $AWS_REGION --secret-id chargeresolve/$1/demo-users --query SecretString --output text"
-  echo "Mailpit's (user mailpit): aws secretsmanager get-secret-value --profile $AWS_PROFILE --region $AWS_REGION --secret-id chargeresolve/$1/mailpit --query SecretString --output text"
+  echo "Demo users' password: aws secretsmanager get-secret-value --profile ${AWS_PROFILE:-chargeresolve} --region $AWS_REGION --secret-id chargeresolve/$1/demo-users --query SecretString --output text"
+  echo "Mailpit's (user mailpit): aws secretsmanager get-secret-value --profile ${AWS_PROFILE:-chargeresolve} --region $AWS_REGION --secret-id chargeresolve/$1/mailpit --query SecretString --output text"
 }
 
 case "${1:-}" in
@@ -174,7 +175,7 @@ case "${1:-}" in
   smoke)
     profile="${2:?profile: demo, staging, or production}"
     init env "env/$profile.tfstate"
-    (cd ../.. && AWS_PROFILE="${AWS_PROFILE:-}" uv run python infra/smoke_test.py "$profile" "$(terraform -chdir=infra/terraform/env output -json urls)")
+    (cd ../.. && uv run python infra/smoke_test.py "$profile" "$(terraform -chdir=infra/terraform/env output -json urls)")
     ;;
   open)
     profile="${2:?profile: demo, staging, or production}"
@@ -183,6 +184,12 @@ case "${1:-}" in
     [[ -n "${4:-}" ]] && args+=(--due-in "$4")
     run_task "$profile" "Opening a dispute" "${args[@]}"
     aws logs tail "/chargeresolve/$profile/migrate" --since 5m --format short | grep -E 'Opened' | tail -1
+    ;;
+  version)
+    profile="${2:?profile: demo, staging, or production}"
+    init env "env/$profile.tfstate"
+    api="$(output "$profile" urls 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["api"])' 2>/dev/null || true)"
+    [[ -n "$api" ]] && curl -sf "$api/healthz" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' || true
     ;;
   status)
     profile="${2:?profile: demo, staging, or production}"
