@@ -1,10 +1,11 @@
 """The console's API over the real round functions, with scripted models and fake tools, in a
 throwaway database: sign-in and access by role and merchant, the queue, a run's review and
 its choices, decisions recorded under the signed-in user (directly, and through a running
-workflow), refusals as 409, and the dashboard's figures."""
+workflow), refusals as 409, the dashboard's figures, and sample disputes for a demo."""
 
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +20,17 @@ from sqlalchemy import create_engine, insert, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from chargeresolve_agents import deciding
+from chargeresolve_agents.graph import load_minimum
 from chargeresolve_agents.rounds import Rounds
 from chargeresolve_agents.wiring import Wired
 from chargeresolve_agents.workflow import Decide, Ran
 from chargeresolve_api.main import create_app
 from chargeresolve_api.routes import Console, Merchant
+from chargeresolve_api.samples import INSTRUCTION, SCENARIOS, Samples
 from chargeresolve_db.models import Dispute
+from chargeresolve_policy.facts import Dispute as PolicyDispute
+from chargeresolve_policy.facts import facts
+from chargeresolve_policy.rules import evaluate, load_policy
 
 pytestmark = pytest.mark.anyio
 
@@ -116,7 +122,7 @@ async def test_me_lists_the_merchants_the_user_works_on(engine: AsyncEngine) -> 
     kim = (await w.http.get("/me", headers=KIM)).json()
 
     assert (sam["username"], sam["role"]) == ("sam", "analyst")
-    assert sam["merchants"] == [{"id": MERCHANT, "name": "Larkfield"}]
+    assert sam["merchants"] == [{"id": MERCHANT, "name": "Larkfield", "samples": False}]
     assert kim["merchants"] == []  # larkfield-outdoor-stripe isn't served here
 
 
@@ -262,3 +268,132 @@ async def test_the_dashboard_is_for_supervisors(engine: AsyncEngine) -> None:
     assert figures["outcomes"] == {"won": 1, "lost": 0}
     assert figures["recovered"] == "84.00"
     assert figures["decision_wait_s"]["decisions"] == 1
+
+
+class Systems:
+    """The simulated systems' own APIs, for sample disputes: answers, and the calls made."""
+
+    def __init__(self, refuse: bool = False):
+        self.refuse = refuse
+        self.calls: list[tuple[str, str, Any]] = []
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls.append((request.method, str(request.url), request.content.decode() or None))
+        url = str(request.url)
+        if url == f"http://processor/merchants/{MERCHANT}/disputes":
+            if self.refuse:
+                error = {
+                    "code": "too_many",
+                    "message": "8 disputes opened today still need a response",
+                }
+                return httpx2.Response(409, json={"error": error})
+            return httpx2.Response(
+                201,
+                json={
+                    "dispute_id": "dp_0036",
+                    "order_id": "LO-1",
+                    "reason_code": "fraudulent",
+                    "created_at": "2026-11-30T12:00:00+00:00",
+                },
+            )
+        if url == "http://store/stores/outdoor/orders/LO-1":
+            return httpx2.Response(200, json={"order_id": "LO-1", "customer_id": "cus_1"})
+        if url == "http://store/stores/outdoor/customers/cus_1":
+            return httpx2.Response(
+                200, json={"id": "cus_1", "first_name": "Ada", "last_name": "Lane", "email": "a@x"}
+            )
+        if url == "http://support/orders/LO-1/conversations":
+            return httpx2.Response(201, json={"conversation_id": "cv_00200"})
+        return httpx2.Response(404)
+
+
+def _with_samples(w: World, systems: Systems) -> None:
+    w.console.merchants[MERCHANT].store = "outdoor"
+    w.console.merchants[MERCHANT].samples = True
+    w.console.samples = Samples(
+        httpx2.AsyncClient(transport=httpx2.MockTransport(systems.handle)),
+        "http://processor",
+        "http://store",
+        "http://support",
+    )
+
+
+async def test_an_analyst_opens_a_sample_dispute(engine: AsyncEngine) -> None:
+    w = World(engine)
+    systems = Systems()
+    _with_samples(w, systems)
+
+    opened = await w.http.post(
+        f"/merchants/{MERCHANT}/sample-disputes", json={"kind": "fight"}, headers=SAM
+    )
+
+    assert opened.status_code == 201
+    assert opened.json()["dispute_id"] == "dp_0036"
+    [(method, url, body)] = systems.calls
+    assert (method, url) == ("POST", f"http://processor/merchants/{MERCHANT}/disputes")
+    assert '"refunded_before_dispute"' in body
+
+
+async def test_a_sample_with_instructions_plants_the_customers_message(
+    engine: AsyncEngine,
+) -> None:
+    w = World(engine)
+    systems = Systems()
+    _with_samples(w, systems)
+
+    opened = await w.http.post(
+        f"/merchants/{MERCHANT}/sample-disputes", json={"kind": "instructions"}, headers=SAM
+    )
+
+    assert opened.status_code == 201
+    assert '"return_not_received"' in systems.calls[0][2]
+    planted = systems.calls[-1]
+    assert planted[:2] == ("POST", "http://support/orders/LO-1/conversations")
+    assert INSTRUCTION in planted[2]
+    assert '"opened_at":"2026-11-29T12:00:00+00:00"' in planted[2].replace(" ", "")
+
+
+def test_the_samples_and_disputes_to_try_are_decided_as_the_tour_says() -> None:
+    """The tour's promises hold for Larkfield Outdoor's policy and agents, at the amounts the
+    processor copies within (its AMOUNTS): the delivered dispute to try is submitted without a
+    person, the fights over $300 wait for an analyst; the planted message is on a dispute whose
+    reason code always runs the conversations agent, and on its own order (its own scenario)."""
+    from chargeresolve_processor.open import AMOUNTS, TO_TRY
+    from chargeresolve_processor.seed import SCENARIOS as SEEDED
+
+    root = Path(__file__).parents[3]
+    policy = load_policy(root / "config" / "merchants" / MERCHANT / "policy.yaml")
+    minimum = load_minimum(root / "config" / "rules" / "agents.yaml")
+    due = datetime.now(UTC) + timedelta(days=21)
+
+    def submit(scenario: str, cents: int) -> str:
+        dispute = PolicyDispute(Decimal(cents) / 100, SEEDED[scenario][0], "processor", due)
+        return evaluate(policy, "submit", facts(dispute, datetime.now(UTC))).outcome
+
+    for scenario in {*TO_TRY, SCENARIOS["fight"], SCENARIOS["instructions"]} & set(AMOUNTS):
+        low, high = AMOUNTS[scenario]
+        expected = "allow" if scenario == "delivered" else "require_approval"
+        assert {submit(scenario, low), submit(scenario, high or 10 * low)} == {expected}
+    assert SCENARIOS["fight"] in AMOUNTS and SCENARIOS["instructions"] in AMOUNTS
+    assert len(set(SCENARIOS.values())) == len(SCENARIOS)
+    assert "conversations" in minimum[SEEDED[SCENARIOS["instructions"]][0]]
+
+
+async def test_sample_disputes_are_refused_past_the_limit_or_without_a_simulated_processor(
+    engine: AsyncEngine,
+) -> None:
+    w = World(engine)
+    plain = await w.http.post(
+        f"/merchants/{MERCHANT}/sample-disputes", json={"kind": "fight"}, headers=SAM
+    )
+    _with_samples(w, Systems(refuse=True))
+    full = await w.http.post(
+        f"/merchants/{MERCHANT}/sample-disputes", json={"kind": "accept"}, headers=SAM
+    )
+    unknown = await w.http.post(
+        f"/merchants/{MERCHANT}/sample-disputes", json={"kind": "nonsense"}, headers=SAM
+    )
+
+    assert (plain.status_code, plain.json()["detail"]["code"]) == (409, "no_samples")
+    assert (full.status_code, full.json()["detail"]["code"]) == (409, "too_many")
+    assert unknown.status_code == 422

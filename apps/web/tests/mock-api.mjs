@@ -4,6 +4,8 @@
 //   for a user name;
 // - the console's API (apps/api) for the users below: /me, a merchant's disputes, one
 //   dispute, decisions, and the dashboard.
+// - sample disputes: opened in turn (dp_0101, dp_0102, ...), refused after the third, as the
+//   processor refuses once its limit still awaits a response; /test/samples/reset starts over.
 // - /test/decisions?dispute=<id>: the decisions posted on a dispute, for the tests to check.
 // Each decision test decides on a dispute of its own, since the tests run at the same time.
 import { createHash } from "node:crypto";
@@ -13,7 +15,7 @@ const PORT = 3159;
 const BASE = `http://localhost:${PORT}`;
 const ISSUER = `${BASE}/oidc`;
 const CLIENT = `Basic ${Buffer.from("chargeresolve-console:chargeresolve-console-local-secret").toString("base64")}`;
-const OUTDOOR = { id: "larkfield-outdoor", name: "Larkfield Outdoor" };
+const OUTDOOR = { id: "larkfield-outdoor", name: "Larkfield Outdoor", samples: true };
 const STRIPE = { id: "larkfield-outdoor-stripe", name: "Larkfield Outdoor (Stripe)" };
 const USERS = {
   sam: { username: "sam", name: "Sam Rivera", role: "analyst", merchants: [OUTDOOR, STRIPE] },
@@ -230,6 +232,17 @@ async function api(request, response, url) {
   if (!user.merchants.some((m) => m.id === merchant)) {
     return json(response, 403, { detail: "You don't work on this merchant's disputes" });
   }
+  if (view === "sample-disputes" && request.method === "POST") {
+    const { kind } = JSON.parse(await read(request));
+    if (!["fight", "accept", "instructions"].includes(kind)) return json(response, 422, { detail: "kind" });
+    if (SAMPLES.length >= 3) {
+      return json(response, 409, {
+        detail: { code: "too_many", message: "8 disputes opened today still need a response: decide one first" },
+      });
+    }
+    SAMPLES.push(kind);
+    return json(response, 201, { dispute_id: `dp_${String(100 + SAMPLES.length).padStart(4, "0")}`, kind });
+  }
   if (view === "dashboard") {
     if (user.role !== "supervisor") return json(response, 403, { detail: "This needs the supervisor role" });
     return json(response, 200, DASHBOARD(Number(url.searchParams.get("days"))));
@@ -268,10 +281,16 @@ async function api(request, response, url) {
   return json(response, 200, detailOf(d));
 }
 
+const SAMPLES = [];
+
 createServer(async (request, response) => {
   const url = new URL(request.url, BASE);
   if (url.pathname === "/healthz") return json(response, 200, { ok: true });
   if (url.pathname.startsWith("/oidc")) return oidc(request, response, url);
+  if (url.pathname === "/test/samples/reset") {
+    SAMPLES.length = 0;
+    return json(response, 200, { ok: true });
+  }
   if (url.pathname === "/test/decisions") {
     return json(response, 200, DECISIONS.get(url.searchParams.get("dispute")) ?? []);
   }

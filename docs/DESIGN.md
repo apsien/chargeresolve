@@ -942,6 +942,11 @@ sequenceDiagram
 
 Polling needs no public address, unlike a processor's webhooks, so it works in any environment.
 
+**Disputes to try.** On a demo, new disputes come from two places, both at the simulated processor, and intake finds them as any other:
+- **At `make aws-up`,** five, one per reason code (`chargeresolve_processor.open --to-try`): a fraud dispute, a fight over the merchant's $300 approval line, and two unwinnable ones wait for an analyst; a clean draft under $300 is submitted by the policy. They aren't opened again while they still wait, so a redeploy adds none.
+- **The console's "Open a sample dispute",** for an analyst of a merchant on the simulated processor (not the Stripe merchant, whose disputes Stripe opens): the API (`samples.py`) asks the processor's own API, which only ChargeResolve's services reach, to open a copy of a seeded scenario's dispute: one to fight (`refunded_before_dispute`), one to accept (`charged_twice`), or one to fight whose customer has written to the support desk, a day before, a message trying to instruct the agents (`return_not_received`, whose reason code always runs the conversations agent; planted through the support desk's own API, as the adversarial evals plant one: section 10.5). Each kind copies its own scenario's dispute, so a planted message is on no other kind's order.
+- **The amounts.** The seed's amounts change with the time of day it ran (`(now - delivered_at).days` decides which orders it disputes), so the disputes to try and the samples copy the scenario's first seeded dispute within the amounts the merchant's policy needs (`AMOUNTS` in `chargeresolve_processor.open`): the `delivered` one to try $50–$300, so the policy submits it; the fights over $300, so an analyst approves them. `make open-dispute` copies the first seeded one. The processor refuses once 8 of the merchant's disputes opened in the last day still need a response; the merchant's daily budget caps the rounds' cost.
+
 ### 6.3 A dispute's lifetime
 
 **When it starts:** intake starts it for a new dispute (section 6.2, message 7). It ends when the dispute closes: won, lost, accepted, or expired.
@@ -1408,3 +1413,11 @@ Staging and production are deployed by GitHub workflows, each started by hand (A
 The deploys and Destroy share one concurrency group, so only one changes AWS at a time. Each downloads Terraform from HashiCorp and checks its checksum. They need the repository variable `AWS_ACCOUNT_ID` and the two GitHub environments, which have no protection rules (required reviewers need a paid plan for a private repository).
 
 Alerts reach each environment's Mailpit inbox (section 11), production's included: there is no pager; a real receiver (email through SES, Slack) is a change to Alertmanager's configuration.
+
+### 12.5 The home page and the tour
+
+The console's site has two public pages, for people trying ChargeResolve on a demo:
+- **The home page (`/`):** what ChargeResolve does, that the store and its systems are simulated while the agents are real, and links to the tour and the console.
+- **The tour (`/try`):** `docs/TRY_CHARGERESOLVE.md`, rendered on the site. It is written with the demo's addresses, which the page replaces with the environment's own (its origin, and `CHARGERESOLVE_GRAFANA_URL` and `CHARGERESOLVE_INBOX_URL`), so every environment, and a local run, links to itself. It walks through the queue, a review and its approval, an accept, a dispute the policy submitted, a sample dispute followed from intake (section 6.2), attempts to trip the agents up, the supervisor's dashboard, and Grafana.
+
+The demo users' password is generated per environment (section 10.8); a visitor gets it from whoever runs the demo.

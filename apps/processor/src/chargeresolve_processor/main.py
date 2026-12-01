@@ -31,6 +31,8 @@ import chargeresolve_telemetry as telemetry
 from chargeresolve_processor import issuer, schema
 from chargeresolve_processor.mcp_server import create_mcp_app
 from chargeresolve_processor.models import REASONS, Evidence
+from chargeresolve_processor.open import SAMPLE_LIMIT, awaiting_recent, open_dispute
+from chargeresolve_processor.seed import EVIDENCE_DAYS, MERCHANT, SCENARIOS
 from chargeresolve_processor.settings import Settings
 
 Json = dict[str, Any]
@@ -38,6 +40,10 @@ Json = dict[str, Any]
 
 class Submission(BaseModel):
     evidence: Evidence
+
+
+class Sample(BaseModel):
+    scenario: str
 
 
 class Refused(Exception):
@@ -130,6 +136,38 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             "other_charges_same_card": [
                 {**_charge(other), "disputed": other["id"] in disputed} for other in others
             ],
+        }
+
+    # A sample dispute for the console's "Open a sample dispute" (DESIGN.md section 6.2): a
+    # copy of the scenario's first seeded one within its AMOUNTS (open.py), opened now; at
+    # most SAMPLE_LIMIT of the merchant's disputes opened in the last day may still need a
+    # response. Reached only by ChargeResolve's services, never from outside.
+    @app.post("/merchants/{merchant}/disputes", status_code=201)
+    def open_sample(merchant: str, body: Sample) -> Json:
+        if merchant != MERCHANT:
+            raise HTTPException(404, "merchant not found")
+        if body.scenario not in SCENARIOS:
+            raise HTTPException(422, f"unknown scenario {body.scenario!r}")
+        now = datetime.now(UTC)
+        with engine.begin() as conn:
+            if awaiting_recent(conn, now) >= SAMPLE_LIMIT:
+                raise Refused(
+                    "too_many",
+                    f"{SAMPLE_LIMIT} disputes opened today still need a response: decide one first",
+                )
+            try:
+                dispute_id = open_dispute(
+                    conn, body.scenario, timedelta(days=EVIDENCE_DAYS), now, by_amount=True
+                )
+            except LookupError as exc:
+                raise Refused("not_seeded", str(exc)) from None
+            d = schema.disputes
+            row = conn.execute(select(d).where(d.c.id == dispute_id)).mappings().one()
+        return {
+            "dispute_id": dispute_id,
+            "order_id": row["order_id"],
+            "reason_code": row["reason_code"],
+            "created_at": row["created_at"].isoformat(),
         }
 
     @app.post("/merchants/{merchant}/disputes/{dispute_id}/evidence")

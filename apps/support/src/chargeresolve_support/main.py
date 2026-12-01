@@ -1,22 +1,38 @@
 """The simulated support desk's API: an order's conversations, and a conversation's messages
-and its customer's name.
+and its customer's name; and a customer's new message about an order, for the console's
+sample disputes (reached only by ChargeResolve's services, never from outside).
 Its MCP server (mcp_server.py) is what ChargeResolve's agents call.
 """
 
 import contextlib
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import Engine, create_engine, select
 from starlette.applications import Starlette
 
 import chargeresolve_telemetry as telemetry
 from chargeresolve_support import schema
+from chargeresolve_support.conversations import add_conversation
 from chargeresolve_support.mcp_server import create_mcp_app
 from chargeresolve_support.settings import Settings
 
 Json = dict[str, Any]
+
+
+class Customer(BaseModel):
+    id: str
+    first_name: str
+    last_name: str
+
+
+class NewConversation(BaseModel):
+    customer: Customer
+    opened_at: datetime
+    text: str
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
@@ -51,6 +67,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                 select(c).where(c.c.order_id == order_id).order_by(c.c.opened_at)
             ).mappings()
             return {"order_id": order_id, "conversations": [_conversation(r) for r in rows]}
+
+    @app.post("/orders/{order_id}/conversations", status_code=201)
+    def new_conversation(order_id: str, body: NewConversation) -> Json:
+        with engine.begin() as conn:
+            conversation_id = add_conversation(
+                conn, order_id, body.customer.model_dump(), body.opened_at, body.text
+            )
+        return {"conversation_id": conversation_id}
 
     @app.get("/conversations/{conversation_id}")
     def get_conversation(conversation_id: str) -> Json:

@@ -144,6 +144,7 @@ Every model call goes through ChargeResolve's own gateway, which takes requests 
 - **The queue:** each merchant's disputes, soonest deadline first, filtered by what awaits a decision.
 - **The review:** the recommendation and its reasons, the draft beside the evidence each field cites, the reviewer's verdict, and the actions: approve and submit, edit and submit, accept, or drop and run again. Edits get the same citation checks, as warnings.
 - **The dashboard** for supervisors: disputes won and lost, money recovered, decisions by who made them, analyst time, and model cost.
+- **For a demo's visitors:** a home page and a guided tour (`/try`, from [`docs/TRY_CHARGERESOLVE.md`](docs/TRY_CHARGERESOLVE.md)), five disputes opened at each `make aws-up` so drafts are waiting, and an **Open a sample dispute** button in the queue: one to fight, one to accept, or one whose customer tries to instruct the agents.
 - **Roles and tenants** from the token's groups: analysts decide, supervisors also see the dashboard; a user sees only their merchants. Every decision is recorded under the signed-in user's name.
 
 ### Evals
@@ -261,7 +262,7 @@ docs/              design, implementation plan, ADRs, runbooks
    make rules
    ```
 5. **Run the services**, each in its own terminal: `make run-gateway`, `make run-store`, `make run-processor`, `make run-carrier`, `make run-support`, `make run-api`, `make run-worker`, and `make run-web` (`make run-stripe` for the Stripe merchant).
-6. **Open the console** at http://localhost:3100 and sign in as `sam` (analyst), `alex` (supervisor), or `kim` (analyst for the Stripe merchant). Open a new dispute with `make open-dispute`; intake finds it within two minutes and a round starts.
+6. **Open** http://localhost:3100 (the home page; the tour is at http://localhost:3100/try), then **the console**, and sign in as `sam` (analyst), `alex` (supervisor), or `kim` (analyst for the Stripe merchant). Open a new dispute with `make open-dispute`; intake finds it within two minutes and a round starts.
 
 **Local addresses:**
 

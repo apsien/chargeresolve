@@ -9,7 +9,7 @@ import { notFound, redirect } from "next/navigation";
 import { SESSION_COOKIE, type Session, unseal } from "./session";
 
 export type Role = "analyst" | "supervisor";
-export type Merchant = { id: string; name: string };
+export type Merchant = { id: string; name: string; samples?: boolean }; // samples: opens sample disputes
 export type Me = { username: string; name: string; role: Role; merchants: Merchant[] };
 
 type Json = Record<string, unknown>;

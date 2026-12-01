@@ -43,3 +43,21 @@ export async function decide(
   refresh();
   return "ok" in result ? { decided: result.ok } : result;
 }
+
+// The queue's "Open a sample dispute" (API: POST /merchants/{m}/sample-disputes): a new
+// dispute at the merchant's simulated processor, which intake finds within two minutes.
+export type SampleResult = { error?: string; opened?: string };
+
+export async function openSample(
+  merchant: string,
+  _previous: SampleResult,
+  form: FormData,
+): Promise<SampleResult> {
+  const kind = String(form.get("kind") ?? "");
+  const result = await consoleAction<{ dispute_id: string }>(
+    `/merchants/${encodeURIComponent(merchant)}/sample-disputes`,
+    { kind },
+  );
+  refresh();
+  return "ok" in result ? { opened: result.ok.dispute_id } : result;
+}

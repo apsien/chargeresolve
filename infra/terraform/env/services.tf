@@ -296,9 +296,12 @@ module "web" {
   desired_count    = var.running ? var.replicas : 0
   target_group_arn = module.ingress.target_group_arns.web
   environment = {
-    CHARGERESOLVE_API_URL  = "http://api.${local.namespace}:8107"
-    CONSOLE_OIDC_ISSUER    = "${local.urls.auth}/realms/chargeresolve"
-    CONSOLE_OIDC_CLIENT_ID = "chargeresolve-console"
+    CHARGERESOLVE_API_URL = "http://api.${local.namespace}:8107"
+    # The tour's links (/try): Grafana and the alerts' inbox, at the API's public address.
+    CHARGERESOLVE_GRAFANA_URL = "${local.urls.api}/grafana/"
+    CHARGERESOLVE_INBOX_URL   = "${local.urls.api}/mailpit/"
+    CONSOLE_OIDC_ISSUER       = "${local.urls.auth}/realms/chargeresolve"
+    CONSOLE_OIDC_CLIENT_ID    = "chargeresolve-console"
   }
   secrets = {
     CONSOLE_SESSION_SECRET     = "${local.secret_ref.console}:session_secret::"

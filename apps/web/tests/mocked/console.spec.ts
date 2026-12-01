@@ -1,16 +1,10 @@
 import { type Page, expect, test } from "@playwright/test";
 
+import { signIn } from "./sign-in";
+
 // The console against the stand-in identity provider and API (tests/mock-api.mjs).
 
 const MOCK_API = "http://localhost:3159";
-
-async function signIn(page: Page, user: string, path = "/console") {
-  await page.goto(path);
-  await page.fill("#username", user);
-  await page.click("#kc-login");
-  // The page's scripts loaded, so its forms act in place rather than as plain posts.
-  await page.waitForLoadState("networkidle");
-}
 
 async function decisionsOn(page: Page, dispute: string) {
   const response = await page.request.get(`${MOCK_API}/test/decisions?dispute=${dispute}`);

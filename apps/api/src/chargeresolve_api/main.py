@@ -10,27 +10,30 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import yaml
 from fastapi import FastAPI
 
 import chargeresolve_telemetry as telemetry
+from chargeresolve_adapters.settings import Settings as AdapterSettings
 from chargeresolve_agents.settings import Settings as AgentSettings
 from chargeresolve_agents.wiring import MERCHANTS_DIR, wired
 from chargeresolve_api.auth import IssuerKeys, TokenVerifier
 from chargeresolve_api.routes import Console, Merchant, router
+from chargeresolve_api.samples import Samples
 from chargeresolve_api.settings import Settings
 
 log = logging.getLogger(__name__)
 
 
-def merchants(merchants_dir: Path = MERCHANTS_DIR) -> dict[str, str]:
-    """The merchants in config/merchants (each directory with a merchant.yaml): id -> name."""
+def merchants(merchants_dir: Path = MERCHANTS_DIR) -> dict[str, dict[str, Any]]:
+    """The merchants in config/merchants (each directory with a merchant.yaml): id -> its
+    configuration (name, store, processor)."""
     found = {}
     for path in sorted(merchants_dir.glob("*/merchant.yaml")):
-        config = yaml.safe_load(path.read_text())
-        found[path.parent.name] = config.get("name", path.parent.name)
+        found[path.parent.name] = yaml.safe_load(path.read_text())
     return found
 
 
@@ -45,14 +48,22 @@ def create_app(settings: Settings | None = None, console: Console | None = None)
             return
         async with AsyncExitStack() as stack:
             served: dict[str, Merchant] = {}
-            for merchant, name in merchants().items():
+            for merchant, config in merchants().items():
                 try:
                     w = await stack.enter_async_context(wired(AgentSettings(merchant=merchant)))
                 except RuntimeError as exc:
                     log.warning("Skipping %s: %s", merchant, exc)
                     continue
-                served[merchant] = Merchant(merchant, name, w)
+                served[merchant] = Merchant(
+                    merchant,
+                    config.get("name", merchant),
+                    w,
+                    store=config.get("store", ""),
+                    samples=config.get("processor") == "processor",
+                )
             issuer_http = await stack.enter_async_context(httpx2.AsyncClient(timeout=10))
+            systems = AdapterSettings()
+            samples_http = await stack.enter_async_context(httpx2.AsyncClient(timeout=20))
             app.state.console = Console(
                 TokenVerifier(
                     IssuerKeys(issuer_http, settings.console_issuer),
@@ -61,6 +72,9 @@ def create_app(settings: Settings | None = None, console: Console | None = None)
                 ),
                 served,
                 settings.temporal_address,
+                Samples(
+                    samples_http, systems.processor_url, systems.store_url, systems.support_url
+                ),
             )
             yield
 

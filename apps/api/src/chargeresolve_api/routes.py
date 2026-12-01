@@ -9,6 +9,8 @@ GET  /merchants/{merchant}/disputes/{dispute_id}      one dispute: its latest ru
 POST /merchants/{merchant}/disputes/{dispute_id}/decisions
                                                       decide on the run awaiting approval
 GET  /merchants/{merchant}/dashboard?days=30          the dashboard's figures (supervisor)
+POST /merchants/{merchant}/sample-disputes            open a sample dispute at the merchant's
+                                                      simulated processor (samples.py)
 
 Every request carries the user's access token (`Authorization: Bearer`): without a valid one
 the answer is 401. Each endpoint needs a role, and a merchant's endpoints need the user to
@@ -37,6 +39,7 @@ from chargeresolve_agents.rounds import RoundRefused, deadline
 from chargeresolve_agents.wiring import Wired
 from chargeresolve_api.auth import InvalidToken, Role, TokenVerifier, User
 from chargeresolve_api.dashboard import figures
+from chargeresolve_api.samples import Kind, SampleRefused, Samples
 from chargeresolve_db.models import Decision, DisputeRun
 from chargeresolve_domain.errors import ModelRefused, UpstreamError
 
@@ -48,6 +51,8 @@ class Merchant:
     id: str
     name: str
     wired: Wired
+    store: str = ""
+    samples: bool = False  # its processor is the simulated one, which opens sample disputes
 
 
 @dataclass
@@ -58,6 +63,7 @@ class Console:
     verifier: TokenVerifier
     merchants: dict[str, Merchant]
     temporal_address: str | None = None
+    samples: Samples | None = None
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
     _temporal: Client | None = field(default=None, init=False)
 
@@ -129,7 +135,7 @@ async def me(request: Request, user: Annotated[User, Depends(needs("analyst"))])
         "name": user.name,
         "role": user.role,
         "merchants": [
-            {"id": m.id, "name": m.name}
+            {"id": m.id, "name": m.name, "samples": m.samples}
             for m in sorted(merchants.values(), key=lambda m: m.id)
             if m.id in user.merchants
         ],
@@ -305,6 +311,30 @@ async def decide(
         "warnings": list(view.warnings),
         "choices": deciding.offered(view.status, view.state, console.now()),
     }
+
+
+class SampleRequest(BaseModel):
+    kind: Kind
+
+
+@router.post("/merchants/{merchant}/sample-disputes", status_code=201)
+async def sample_dispute(
+    request: Request,
+    body: SampleRequest,
+    access: Annotated[Access, Depends(merchant_needs("analyst"))],
+) -> Json:
+    """A sample dispute for the demo's visitors; intake finds it within two minutes."""
+    samples = _console(request).samples
+    if samples is None or not access.merchant.samples:
+        raise HTTPException(
+            409, {"code": "no_samples", "message": "This merchant's processor opens its own"}
+        )
+    try:
+        return await samples.open(access.merchant.id, access.merchant.store, body.kind)
+    except SampleRefused as exc:
+        raise HTTPException(409, {"code": exc.code, "message": exc.message}) from None
+    except UpstreamError as exc:
+        raise HTTPException(502, str(exc)) from None
 
 
 @router.get("/merchants/{merchant}/dashboard")

@@ -22,6 +22,8 @@ evals/reports
 apps/web/test-results
 apps/web/playwright-report
 docs
+# The tour (/try) reads its guide at request time (apps/web/src/app/try).
+!docs/TRY_CHARGERESOLVE.md
 infra
 # The observability image's configuration, alert rules, and dashboards
 # (infra/docker/observability.Dockerfile).
