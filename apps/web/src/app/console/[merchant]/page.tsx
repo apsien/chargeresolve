@@ -3,13 +3,15 @@ import { notFound } from "next/navigation";
 
 import { AutoRefresh } from "@/components/console/auto-refresh";
 import { MerchantNav } from "@/components/console/merchant-nav";
+import { SampleDispute } from "@/components/console/sample-dispute";
 import { type QueueItem, consoleApi, signedInFor } from "@/lib/console/api";
 import { DAY_S, formatTime, label, timeLeft } from "@/lib/console/labels";
 import { cn } from "@/lib/utils";
 
 // The merchant's disputes, soonest deadline first (the API's order): by default those whose
 // run awaits a decision, or all of them. Once a dispute isn't open, its status shows in place
-// of the time left.
+// of the time left. A merchant on the simulated processor also offers sample disputes, for a
+// demo's visitors.
 export default async function Queue({
   params,
   searchParams,
@@ -37,6 +39,7 @@ export default async function Queue({
       <AutoRefresh seconds={30} />
       <h1 className="mb-4 text-2xl font-semibold">{merchant.name}</h1>
       <MerchantNav merchant={merchant.id} current="" role={me.role} />
+      {merchant.samples && <SampleDispute merchant={merchant.id} />}
       <nav className="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Show">
         {filters.map((f) => (
           <Link

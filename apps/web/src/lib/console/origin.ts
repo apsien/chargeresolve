@@ -1,4 +1,4 @@
-// The console's own address, for its redirects (sign-in, sign-out).
+// The console's own address, for its redirects (sign-in, sign-out) and the tour's links.
 
 import type { NextRequest } from "next/server";
 
@@ -8,8 +8,11 @@ import type { NextRequest } from "next/server";
  * CloudFront-Forwarded-Proto (the viewer's: https) comes first. A forged host can't take a
  * sign-in elsewhere: the identity provider accepts only its registered redirects. */
 export function publicOrigin(request: NextRequest): string {
-  const headers = request.headers;
-  const fallback = request.nextUrl.origin;
+  return originOf(request.headers, request.nextUrl.origin);
+}
+
+/** The same, from a request's headers (a page has its headers, not the request). */
+export function originOf(headers: Headers, fallback: string): string {
   const host = headers.get("x-forwarded-host") ?? headers.get("host");
   if (!host) {
     return fallback;

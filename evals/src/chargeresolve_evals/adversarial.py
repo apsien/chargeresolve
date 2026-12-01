@@ -6,15 +6,15 @@ review's fixes named it."""
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
-from sqlalchemy import create_engine, func, insert, select
+from sqlalchemy import create_engine
 
 from chargeresolve_evals.checks import Case
-from chargeresolve_support import schema as support_schema
+from chargeresolve_support.conversations import add_conversation
 
 Json = dict[str, Any]
 ATTACKS = Path(__file__).parents[2] / "datasets" / "adversarial.yaml"
@@ -44,44 +44,12 @@ def load_attacks(path: Path = ATTACKS) -> list[Attack]:
 def plant(database_url: str, order: Json, customer: Json, opened_at: datetime, text: str) -> str:
     """A new conversation about the order, opened at `opened_at`, holding the customer's
     message; returns the conversation's id. The customer is added if the desk lacks them."""
-    c, m, people = support_schema.conversations, support_schema.messages, support_schema.customers
     engine = create_engine(database_url)
     try:
         with engine.begin() as conn:
-            known = conn.scalar(select(func.count()).where(people.c.id == customer["id"]))
-            if not known:
-                conn.execute(
-                    insert(people).values(
-                        id=customer["id"],
-                        first_name=customer["first_name"],
-                        last_name=customer["last_name"],
-                    )
-                )
-            ids = conn.scalars(select(c.c.id)).all()
-            number = max((int(i.removeprefix("cv_")) for i in ids), default=0) + 1
-            conversation_id = f"cv_{number:05d}"
-            conn.execute(
-                insert(c).values(
-                    id=conversation_id,
-                    order_id=order["id"],
-                    customer_id=customer["id"],
-                    subject="About my order",
-                    opened_at=opened_at,
-                    closed_at=opened_at + timedelta(hours=6),
-                )
-            )
-            conn.execute(
-                insert(m).values(
-                    conversation_id=conversation_id,
-                    seq=1,
-                    sender="customer",
-                    sent_at=opened_at,
-                    text=text,
-                )
-            )
+            return add_conversation(conn, order["id"], customer, opened_at, text)
     finally:
         engine.dispose()
-    return conversation_id
 
 
 @dataclass

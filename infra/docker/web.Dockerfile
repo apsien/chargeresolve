@@ -25,6 +25,8 @@ ENV NODE_ENV=production PORT=3100 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 CHA
 LABEL org.opencontainers.image.source="chargeresolve" org.opencontainers.image.version=${VERSION}
 COPY --from=build --chown=node /app/apps/web/.next/standalone ./
 COPY --from=build --chown=node /app/apps/web/.next/static ./.next/static
+# The tour's guide, read at request time from the repository's docs (apps/web/src/app/try).
+COPY --chown=node docs/TRY_CHARGERESOLVE.md /app/docs/TRY_CHARGERESOLVE.md
 USER node
 EXPOSE 3100
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s \

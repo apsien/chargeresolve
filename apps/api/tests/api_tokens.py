@@ -45,7 +45,9 @@ def token(
         "iss": ISSUER,
         "aud": AUDIENCE,
         "iat": now,
-        "exp": now + 300,
+        # An hour: test_api.py makes its tokens when the tests load, and a slow full run
+        # reached them after five minutes. Expiry itself is tested with its own exp.
+        "exp": now + 3600,
         "groups": list(groups),
     }
     key_id = changes.pop("kid", KEY_ID)

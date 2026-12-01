@@ -8,7 +8,8 @@
 #   aws.sh shared                 the image repositories, API-keys secret, GitHub's roles, DNS zone; once per account
 #   aws.sh api-keys               copy the model API keys from .env into the shared secret
 #   aws.sh push                   build the images for ARM and push them to ECR, tagged with the commit
-#   aws.sh up <profile>           create or update an environment: databases, migrations, seed, services, rules
+#   aws.sh up <profile>           create or update an environment: databases, migrations, seed, services, rules,
+#                                 and the disputes to try
 #   aws.sh smoke <profile>        check it works (infra/smoke_test.py)
 #   aws.sh open <profile> [scenario] [due-in]
 #                                 open a dispute on its simulated processor, as make open-dispute locally
@@ -169,6 +170,9 @@ case "${1:-}" in
     # shellcheck disable=SC2046
     terraform -chdir=env apply -input=false $(env_vars "$profile") -auto-approve >/dev/null
     wait_stable "$profile"
+    # Five disputes for visitors to try (/try), one per reason code: intake starts their
+    # rounds within two minutes (model calls, about $0.25). Not again while they still wait.
+    run_task "$profile" "Opening the disputes to try" python -m chargeresolve_processor.open --to-try
     echo "Environment $profile is up:"
     status "$profile"
     ;;
