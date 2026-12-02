@@ -1,4 +1,4 @@
-# A CloudFront distribution per public address (web, api, sign-in) in front of one load
+# A CloudFront distribution per public address (web, api, sign-in, analytics) in front of one load
 # balancer: on the environment's own names with their certificate, or without a domain
 # on CloudFront's *.cloudfront.net names. CloudFront passes the
 # viewer's Host header on, so the load balancer routes by it; it accepts traffic only from
@@ -25,7 +25,7 @@ variable "targets" {
   }))
 }
 
-# Address (web, api, auth) -> its name, e.g. api.demo.chargeresolve.appliedaieng.com. Empty: the
+# Address (web, api, auth, analytics) -> its name, e.g. api.demo.chargeresolve.appliedaieng.com. Empty: the
 # distributions' own *.cloudfront.net names.
 variable "names" {
   type    = map(string)
@@ -119,7 +119,7 @@ resource "aws_lb_listener" "http" {
 
 locals {
   # Public address -> the target its requests go to.
-  addresses = { web = "web", api = "api", auth = "keycloak" }
+  addresses = { web = "web", api = "api", auth = "keycloak", analytics = "umami" }
   # The Host header each address's requests arrive with.
   host = {
     for address in keys(local.addresses) : address =>

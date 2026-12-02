@@ -12,6 +12,7 @@ import { headers } from "next/headers";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { Analytics } from "@/components/analytics";
 import { originOf } from "@/lib/console/origin";
 
 export const metadata = { title: "Try ChargeResolve" };
@@ -64,6 +65,7 @@ export default async function TryChargeResolve() {
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
         {guide}
       </ReactMarkdown>
+      <Analytics />
     </main>
   );
 }

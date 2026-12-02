@@ -62,7 +62,9 @@ resource "random_password" "grafana_client" {
 locals {
   db_host = aws_db_instance.this.address
   db_url  = "postgresql+psycopg://chargeresolve:${random_password.db.result}@${local.db_host}:5432"
-  store   = yamldecode(file("${path.module}/../../../config/merchants/${var.merchant}/merchant.yaml")).store # its store name
+  # Plain postgresql:// for Umami and pg_dump / pg_restore (analytics.tf).
+  db_libpq_url = "postgresql://chargeresolve:${random_password.db.result}@${local.db_host}:5432"
+  store        = yamldecode(file("${path.module}/../../../config/merchants/${var.merchant}/merchant.yaml")).store # its store name
   # The local realm (users, groups, the console's client), with this environment's addresses
   # and passwords; without the local client that gives tokens for a password (DESIGN.md
   # section 10.8: never part of a deployment).
@@ -115,6 +117,12 @@ locals {
       processor_url     = "${local.db_url}/processor?sslmode=require"
       carrier_url       = "${local.db_url}/carrier?sslmode=require"
       support_url       = "${local.db_url}/support?sslmode=require"
+      # Umami's database (site analytics): node-postgres's no-verify is libpq's require
+      # (encrypted, the certificate not checked), which Umami's migrations (Prisma) and
+      # pg_dump take.
+      umami_url        = "${local.db_libpq_url}/umami?sslmode=no-verify"
+      umami_direct_url = "${local.db_libpq_url}/umami?sslmode=require"
+      postgres_url     = "${local.db_libpq_url}/postgres?sslmode=require"
     }
     gateway-key = { value = random_password.gateway_key.result }
     mcp = {
@@ -156,10 +164,16 @@ data "aws_secretsmanager_secret" "api_keys" {
   name = "chargeresolve/shared/api-keys"
 }
 
+# Umami's admin password and signing secret (the shared root: infra/terraform/shared).
+data "aws_secretsmanager_secret" "analytics" {
+  name = "chargeresolve/shared/analytics"
+}
+
 locals {
   # "<secret>:<key>" -> the reference ECS resolves to that value.
   secret_ref = merge(
     { for name, values in local.secrets : name => aws_secretsmanager_secret.this[name].arn },
     { api-keys = data.aws_secretsmanager_secret.api_keys.arn },
+    { analytics = data.aws_secretsmanager_secret.analytics.arn },
   )
 }

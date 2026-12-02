@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { Analytics } from "@/components/analytics";
+
 // The home page: what ChargeResolve is, that this is a live demo, and the way in (the tour at
 // /try, and the console). Public: no sign-in.
 export default function Home() {
@@ -31,6 +33,7 @@ export default function Home() {
           The console
         </Link>
       </p>
+      <Analytics />
     </main>
   );
 }

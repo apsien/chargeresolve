@@ -4,7 +4,8 @@ name: chargeresolve
 # and processor's databases), Redis for the gateway's limits, Temporal for the disputes'
 # workflows, Keycloak for sign-in, and the operations stack (DESIGN.md section 11): the
 # OpenTelemetry Collector, Langfuse for the rounds' traces, Tempo, Loki, Prometheus,
-# Alertmanager with Mailpit for the alerts' email, and Grafana. Host ports are apart from other
+# Alertmanager with Mailpit for the alerts' email, and Grafana; and Umami for the site
+# analytics. Host ports are apart from other
 # local stacks' usual ones.
 services:
   postgres:
@@ -266,8 +267,38 @@ services:
       timeout: 5s
       retries: 10
 
+  # Site analytics: visits to the home page and the tour (/try), without cookies, at
+  # http://localhost:3103. Local only: the admin is Umami's default (admin / umami); make up
+  # adds ChargeResolve's website (infra/analytics_setup.py).
+  umami:
+    image: ghcr.io/umami-software/umami:3.4.1
+    depends_on:
+      umami-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://umami:umami@umami-postgres:5432/umami
+      APP_SECRET: chargeresolve-local
+      DISABLE_TELEMETRY: "1"
+    ports:
+      - "3103:3000"
+
+  umami-postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: umami
+      POSTGRES_DB: umami
+    volumes:
+      - umami-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
 volumes:
   postgres-data:
   langfuse-postgres-data:
   langfuse-clickhouse-data:
   langfuse-minio-data:
+  umami-postgres-data:

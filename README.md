@@ -277,6 +277,7 @@ docs/              design, implementation plan, ADRs, runbooks
 | Alertmanager | http://localhost:9193 |
 | Mailpit (alerts' inbox) | http://localhost:8125 |
 | Langfuse | http://localhost:3102 |
+| Umami (site analytics; admin / umami) | http://localhost:3103 |
 | Gateway and MCP servers | ports 8101–8106 |
 
 ---

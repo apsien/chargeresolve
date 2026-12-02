@@ -7,6 +7,11 @@
 # container copies it into the shared volume first. Data lives in the task: it starts empty
 # with each environment. No Langfuse on AWS: the rounds' traces are in Tempo (step 7's
 # decision 2).
+#
+# Site analytics: Umami, in the same task, at its own address (analytics.<domain>), with its
+# data in the `umami` database on the environment's Postgres; make aws-down exports it and
+# make aws-up restores it (analytics.tf). The web app sends it the home page's and the tour's
+# visits.
 
 locals {
   observability_images = {
@@ -16,10 +21,15 @@ locals {
     loki         = "grafana/loki:3.6.19"
     tempo        = "grafana/tempo:2.7.1"
     grafana      = "grafana/grafana:11.5.2"
+    umami        = "ghcr.io/umami-software/umami:3.4.1"
   }
-  config_mount = [{ sourceVolume = "config", containerPath = "/config", readOnly = true }]
-  after_config = [{ containerName = "config", condition = "SUCCESS" }]
-  auth_oidc    = "${local.urls.auth}/realms/chargeresolve/protocol/openid-connect"
+  # ChargeResolve's website in Umami, the same everywhere (locally too: the Makefile); added by
+  # infra/analytics_setup.py when Umami is new.
+  analytics_website_id = "0d5e8edf-8062-4aa3-9a94-2d3ab1678fee"
+  umami_port           = 3103 # Grafana has 3000 in the task
+  config_mount         = [{ sourceVolume = "config", containerPath = "/config", readOnly = true }]
+  after_config         = [{ containerName = "config", condition = "SUCCESS" }]
+  auth_oidc            = "${local.urls.auth}/realms/chargeresolve/protocol/openid-connect"
 
   observability_sidecars = [
     {
@@ -81,6 +91,23 @@ locals {
       mountPoints = local.config_mount
       dependsOn   = local.after_config
     },
+    {
+      # Applies its migrations at each start, then serves.
+      name         = "umami"
+      image        = local.observability_images.umami
+      essential    = true
+      portMappings = [{ containerPort = local.umami_port, protocol = "tcp" }]
+      environment = [
+        { name = "PORT", value = tostring(local.umami_port) },
+        { name = "HOSTNAME", value = "0.0.0.0" },
+        { name = "DISABLE_TELEMETRY", value = "1" },
+      ]
+      secrets = [
+        { name = "DATABASE_URL", valueFrom = "${local.secret_ref.db}:umami_url::" },
+        { name = "DIRECT_DATABASE_URL", valueFrom = "${local.secret_ref.db}:umami_direct_url::" },
+        { name = "APP_SECRET", valueFrom = "${local.secret_ref.analytics}:app_secret::" },
+      ]
+    },
   ]
 }
 
@@ -94,6 +121,11 @@ module "observability" {
   port             = 3000
   desired_count    = var.running ? 1 : 0
   target_group_arn = module.ingress.target_group_arns.grafana
+  extra_targets = [{
+    target_group_arn = module.ingress.target_group_arns.umami
+    container_name   = "umami"
+    container_port   = local.umami_port
+  }]
   # The config container runs first, and Grafana loads the dashboards before it's healthy.
   health_check_grace_seconds = 180
   volumes                    = ["config"]
@@ -131,7 +163,7 @@ module "observability" {
     GF_SECURITY_ADMIN_PASSWORD          = "${local.secret_ref.grafana}:admin_password::"
     GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET = "${local.secret_ref.grafana}:client_secret::"
   }
-  secret_arns        = [local.secret_ref.grafana]
+  secret_arns        = [local.secret_ref.grafana, local.secret_ref.db, local.secret_ref.analytics]
   environment_name   = local.service_defaults.environment_name
   cluster_arn        = local.service_defaults.cluster_arn
   cpu_architecture   = local.service_defaults.cpu_architecture
