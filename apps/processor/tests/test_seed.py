@@ -2,11 +2,13 @@
 the store's data where its tools will show them."""
 
 import random
-from datetime import UTC, datetime
+from dataclasses import asdict, is_dataclass
+from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 
-from chargeresolve_processor.seed import SCENARIOS, Seeded, plant
+from chargeresolve_processor.seed import SCENARIOS, Seeded, build_all, midnight, plant
 from chargeresolve_store.generator import Dataset, generate
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
@@ -161,3 +163,33 @@ def test_reserving_orders_changes_nothing_else_in_the_seed(
     assert without.planted == with_reserved.planted
     reserved = set(with_reserved.reserved)
     assert [c for c in without.charges if c["order_id"] not in reserved] == with_reserved.charges
+
+
+def _as_of(value: Any, now: datetime) -> Any:
+    """The value with every date and time made relative to `now`, but the store's policies'
+    `effective_from`: a fixed date (its version, 2026-03), not one relative to now."""
+    if isinstance(value, datetime):
+        return value - now
+    if isinstance(value, date):
+        return value - now.date()
+    if is_dataclass(value) and not isinstance(value, type):
+        return _as_of(asdict(value), now)
+    if isinstance(value, dict):
+        return {k: v if k == "effective_from" else _as_of(v, now) for k, v in value.items()}
+    if isinstance(value, list | tuple | set):
+        return [_as_of(v, now) for v in value]
+    return value
+
+
+def test_a_seed_is_the_same_at_any_hour_and_shifted_by_whole_days() -> None:
+    """The seed runs as of the day's midnight: the same data at any hour of a day (the picker
+    chooses orders by whole days since delivery, which the hour used to change), and on another
+    day the same data with every date moved by whole days."""
+    morning = datetime(2026, 11, 30, 3, 12, tzinfo=UTC)
+    evening = datetime(2026, 11, 30, 21, 47, tzinfo=UTC)
+    later = datetime(2027, 1, 13, 15, 5, tzinfo=UTC)  # another day, month, and year
+    assert midnight(morning) == midnight(evening) == datetime(2026, 11, 30, tzinfo=UTC)
+
+    built = [build_all(42, 500, 2000, midnight(at)) for at in (morning, later)]
+
+    assert _as_of(built[0], midnight(morning)) == _as_of(built[1], midnight(later))

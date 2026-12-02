@@ -7,7 +7,10 @@ uv run python -m chargeresolve_processor.seed [--seed 42] [--customers 500] [--o
 Each run replaces both systems' data, for the sample merchant, and only when its merchant.yaml
 marks its store and processor as simulated: otherwise it is skipped, or refused when named
 with --merchant. The same seed and sizes always give the same orders,
-charges, disputes, and facts; dates are relative to now, so they move with the day.
+charges, disputes, and facts; dates are relative to the day's midnight (UTC), so a seed run at
+any hour of a day gives the same data, and on another day the same data shifted by whole days.
+(With the clock's time, which orders were 19 or 20 days old changed with the hour, and so did
+which orders were disputed.)
 
 A few recently delivered orders are reserved for the Stripe merchant (larkfield-outdoor-stripe):
 the simulated processor gets no charge for them and the planter never picks them, and they go
@@ -498,10 +501,15 @@ def load(engine: Engine, seeded: Seeded) -> None:
             )
 
 
-def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[Dataset, Seeded]:
-    """Replaces the simulated systems' data (store, processor, carrier, support desk) with a
-    fresh seed (also for the evals, which read the planted facts it returns)."""
-    now = datetime.now(UTC)
+def midnight(at: datetime) -> datetime:
+    """The seed's now: the start of `at`'s day, UTC."""
+    return at.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def build_all(
+    seed: int, customers: int, orders: int, now: datetime
+) -> tuple[Dataset, Seeded, carrier_seed.CarrierData]:
+    """Every simulated system's data for the seed, as of `now`, without loading it."""
     data = generate(STORE, seed=seed, now=now, customers=customers, orders=orders)
     rng = random.Random(seed)
     seeded = plant(data, rng, now)
@@ -511,7 +519,14 @@ def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[
     seeded.support.messages += ordinary.messages
     known = {c["id"] for c in seeded.support.customers}
     seeded.support.customers += [c for c in ordinary.customers if c["id"] not in known]
-    carrier = carrier_seed.build(data, seeded.signed, rng)
+    return data, seeded, carrier_seed.build(data, seeded.signed, rng)
+
+
+def seed_all(seed: int = 42, customers: int = 500, orders: int = 2000) -> tuple[Dataset, Seeded]:
+    """Replaces the simulated systems' data (store, processor, carrier, support desk) with a
+    fresh seed, as of today's midnight (also for the evals, which read the planted facts it
+    returns)."""
+    data, seeded, carrier = build_all(seed, customers, orders, midnight(datetime.now(UTC)))
     _load_into(CarrierSettings().database_url, lambda engine: carrier_seed.load(engine, carrier))
     _load_into(
         SupportSettings().database_url, lambda engine: support_seed.load(engine, seeded.support)
