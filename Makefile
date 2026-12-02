@@ -3,6 +3,11 @@ COMPOSE := docker compose -f infra/compose/docker-compose.yml
 # up (`make up`); otherwise off.
 TELEMETRY = $(if $(shell nc -z localhost 4328 2>/dev/null && echo up),OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4328 CHARGERESOLVE_LOG_FORMAT=json)
 ALEMBIC := uv run alembic -c libs/db/alembic.ini
+# Site analytics: the home page and the tour are counted in Umami when it's up (`make up`);
+# otherwise not. The website's id is the same everywhere (on AWS too:
+# infra/terraform/env/observability.tf).
+ANALYTICS_WEBSITE_ID := 0d5e8edf-8062-4aa3-9a94-2d3ab1678fee
+ANALYTICS = $(if $(shell nc -z localhost 3103 2>/dev/null && echo up),CHARGERESOLVE_ANALYTICS_WEBSITE_ID=$(ANALYTICS_WEBSITE_ID))
 
 .PHONY: install up down logs migrate seed run-gateway run-store run-processor run-carrier \
 	run-support run-stripe run-worker run-api run-web web-install open-dispute stripe-seed \
@@ -18,13 +23,15 @@ web-install:
 	cd apps/web && pnpm install --frozen-lockfile && pnpm exec playwright install chromium
 
 # Postgres, Redis, Temporal (its UI at http://localhost:8243), the OpenTelemetry Collector, and
-# Langfuse (http://localhost:3102).
+# Langfuse (http://localhost:3102), and Umami (http://localhost:3103, with ChargeResolve's
+# website added).
 # The services that read a configuration file at start are restarted, so a changed file (a
 # rule, a dashboard, the collector's pipelines) is picked up: Compose doesn't recreate a
 # container whose mounted file changed.
 up:
 	$(COMPOSE) up -d
 	$(COMPOSE) restart otel-collector tempo loki prometheus alertmanager grafana
+	uv run python infra/analytics_setup.py http://localhost:3103 $(ANALYTICS_WEBSITE_ID) http://localhost:3100
 
 down:
 	$(COMPOSE) down
@@ -82,7 +89,7 @@ run-api:
 run-web:
 	@grep -qs '^CONSOLE_SESSION_SECRET=.\{32,\}' apps/web/.env.local || { \
 		echo "Set CONSOLE_SESSION_SECRET in apps/web/.env.local first: see apps/web/.env.example"; exit 1; }
-	cd apps/web && pnpm dev
+	cd apps/web && $(ANALYTICS) pnpm dev
 
 run-worker:
 	$(TELEMETRY) uv run python -m chargeresolve_worker

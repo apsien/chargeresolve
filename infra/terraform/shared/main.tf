@@ -1,7 +1,7 @@
 # What every environment shares and outlives them (DESIGN.md section 12.3): the image
 # repositories (ECR), the model API keys (one secret, filled from .env by put_api_keys.py,
-# never through Terraform's state), GitHub's access to the account, and the DNS zone for
-# ChargeResolve's addresses. Applied once per account (make aws-shared); environments come and
+# never through Terraform's state), GitHub's access to the account, the DNS zone for
+# ChargeResolve's addresses, and the site analytics' secret and exports. Applied once per account (make aws-shared); environments come and
 # go without touching it.
 
 terraform {
@@ -90,6 +90,59 @@ output "zone_name_servers" {
 # Filled by put_api_keys.py: {"anthropic_api_key": ..., "voyage_api_key": ...}.
 resource "aws_secretsmanager_secret" "api_keys" {
   name = "chargeresolve/shared/api-keys"
+}
+
+# --- Site analytics ----------------------------------------------------------------------------
+# Umami runs in each environment (infra/terraform/env/observability.tf) and its counts outlive
+# them: make aws-down exports its database here and make aws-up restores it, one export per
+# environment (umami/<environment>.dump), replaced each time and kept 90 days after the last.
+# Its admin's password and the secret it signs and hashes with are the same across
+# environments and restores, so they're kept here too.
+
+resource "aws_s3_bucket" "exports" {
+  bucket = "chargeresolve-exports-${data.aws_caller_identity.current.account_id}"
+}
+
+resource "aws_s3_bucket_public_access_block" "exports" {
+  bucket                  = aws_s3_bucket.exports.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "exports" {
+  bucket = aws_s3_bucket.exports.id
+  rule {
+    id     = "expire"
+    status = "Enabled"
+    filter {}
+    expiration {
+      days = 90
+    }
+  }
+}
+
+resource "random_password" "umami_admin" {
+  length  = 24
+  special = false
+}
+
+resource "random_password" "umami_app_secret" {
+  length  = 48
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "analytics" {
+  name = "chargeresolve/shared/analytics"
+}
+
+resource "aws_secretsmanager_secret_version" "analytics" {
+  secret_id = aws_secretsmanager_secret.analytics.id
+  secret_string = jsonencode({
+    admin_password = random_password.umami_admin.result
+    app_secret     = random_password.umami_app_secret.result
+  })
 }
 
 # --- GitHub Actions, without stored keys (DESIGN.md section 12.4) ---------------------------

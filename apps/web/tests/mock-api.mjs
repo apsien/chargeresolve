@@ -7,6 +7,8 @@
 // - sample disputes: opened in turn (dp_0101, dp_0102, ...), refused after the third, as the
 //   processor refuses once its limit still awaits a response; /test/samples/reset starts over.
 // - /test/decisions?dispute=<id>: the decisions posted on a dispute, for the tests to check.
+// - /umami/script.js: a stand-in for Umami's script (site analytics), which the web app serves
+//   at /stats/script.js; it records in window.counted what Umami's would send.
 // Each decision test decides on a dispute of its own, since the tests run at the same time.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -283,10 +285,23 @@ async function api(request, response, url) {
 
 const SAMPLES = [];
 
+// Like Umami's script: a page view on load, passed through the page's data-before-send filter
+// first.
+const UMAMI_SCRIPT = `(function () {
+  var filter = window[document.currentScript.getAttribute("data-before-send")];
+  window.counted = [];
+  var kept = filter("event", { url: location.href });
+  if (kept) window.counted.push(new URL(kept.url).pathname);
+})();`;
+
 createServer(async (request, response) => {
   const url = new URL(request.url, BASE);
   if (url.pathname === "/healthz") return json(response, 200, { ok: true });
   if (url.pathname.startsWith("/oidc")) return oidc(request, response, url);
+  if (url.pathname === "/umami/script.js") {
+    response.writeHead(200, { "Content-Type": "application/javascript" }).end(UMAMI_SCRIPT);
+    return;
+  }
   if (url.pathname === "/test/samples/reset") {
     SAMPLES.length = 0;
     return json(response, 200, { ok: true });

@@ -5,17 +5,18 @@
 # shell), which Terraform reads too; in GitHub Actions, the credentials the
 # job was given.
 #
-#   aws.sh shared                 the image repositories, API-keys secret, GitHub's roles, DNS zone; once per account
+#   aws.sh shared                 the image repositories, API-keys secret, GitHub's roles, DNS zone, the site
+#                                 analytics' secret and exports; once per account
 #   aws.sh api-keys               copy the model API keys from .env into the shared secret
 #   aws.sh push                   build the images for ARM and push them to ECR, tagged with the commit
-#   aws.sh up <profile>           create or update an environment: databases, migrations, seed, services, rules,
-#                                 and the disputes to try
+#   aws.sh up <profile>           create or update an environment: databases, migrations, seed, the site
+#                                 analytics restored, services, rules, and the disputes to try
 #   aws.sh smoke <profile>        check it works (infra/smoke_test.py)
 #   aws.sh open <profile> [scenario] [due-in]
 #                                 open a dispute on its simulated processor, as make open-dispute locally
 #   aws.sh status <profile>       its addresses and services
 #   aws.sh version <profile>      the commit it runs (its API's /healthz), or nothing
-#   aws.sh down <profile>         destroy it, then check nothing billable is left
+#   aws.sh down <profile>         export the site analytics, destroy it, then check nothing billable is left
 #
 # AUTO_APPROVE=1 applies and destroys without Terraform's prompt.
 set -euo pipefail
@@ -91,6 +92,49 @@ run_task() { # <profile> <description> <command...>
   fi
 }
 
+# Runs the site analytics' export or restore (env/analytics.tf); returns 1, with the task's
+# last log lines, unless each of its containers exited 0. Returns rather than exits, so
+# make aws-down can ask what to do.
+run_analytics_task() { # <profile> <export|restore> <description>
+  local profile=$1 name=$2 description=$3
+  local cluster network taskdef arn codes
+  echo "$description..."
+  cluster="$(output "$profile" cluster | tr -d '"')" || return 1
+  taskdef="$(output "$profile" analytics_tasks | python3 -c "import json,sys; print(json.load(sys.stdin)['$name'])")" || return 1
+  network="$(task_network "$profile")" || return 1
+  arn="$(aws ecs run-task --cluster "$cluster" --task-definition "$taskdef" --launch-type FARGATE \
+    --network-configuration "$network" --query 'tasks[0].taskArn' --output text)" || return 1
+  aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$arn" || return 1
+  codes="$(aws ecs describe-tasks --cluster "$cluster" --tasks "$arn" \
+    --query 'tasks[0].containers[].exitCode' --output text)" || return 1
+  if [[ -n "$(tr -s ' \t' '\n\n' <<<"$codes" | grep -vx 0)" ]]; then
+    echo "$description failed (exit codes: $codes). Last log lines:"
+    aws logs tail "/chargeresolve/$profile/analytics" --since 15m --format short | tail -20
+    return 1
+  fi
+  # What it did: exported, restored, or created the database empty.
+  aws logs tail "/chargeresolve/$profile/analytics" --since 5m --format short |
+    grep -E 'Exported|Restored|No export|Created|nothing to restore' | tail -2 || true
+}
+
+# Umami's admin password and ChargeResolve's website in it (infra/analytics_setup.py), through
+# its public address; the password comes from the shared secret, never printed.
+analytics_setup() { # <profile>
+  local secret urls website_id
+  secret="$(aws secretsmanager get-secret-value --secret-id chargeresolve/shared/analytics --query SecretString --output text)"
+  # Terraform's outputs first: they're read from here (env/), not the repository's root.
+  urls="$(output "$1" urls)"
+  website_id="$(output "$1" analytics_website_id | tr -d '"')"
+  (
+    cd ../..
+    UMAMI_ADMIN_PASSWORD="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["admin_password"])' "$secret")" \
+      uv run python infra/analytics_setup.py \
+      "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["analytics"])' "$urls")" \
+      "$website_id" \
+      "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["web"])' "$urls")"
+  )
+}
+
 wait_stable() { # <profile>
   local cluster services
   cluster="$(output "$1" cluster | tr -d '"')"
@@ -126,6 +170,7 @@ for name, url in json.load(sys.stdin).items():
     done | awk '{printf "  %-13s %s of %s running\n", $1, $2, $3}'
   echo "Demo users' password: aws secretsmanager get-secret-value --profile ${AWS_PROFILE:-chargeresolve} --region $AWS_REGION --secret-id chargeresolve/$1/demo-users --query SecretString --output text"
   echo "Mailpit's (user mailpit): aws secretsmanager get-secret-value --profile ${AWS_PROFILE:-chargeresolve} --region $AWS_REGION --secret-id chargeresolve/$1/mailpit --query SecretString --output text"
+  echo "Umami's (user admin): aws secretsmanager get-secret-value --profile ${AWS_PROFILE:-chargeresolve} --region $AWS_REGION --secret-id chargeresolve/shared/analytics --query SecretString --output text"
 }
 
 case "${1:-}" in
@@ -160,6 +205,8 @@ case "${1:-}" in
     run_task "$profile" "Migrating the database" alembic -c libs/db/alembic.ini upgrade head
     run_task "$profile" "Loading the merchants" python -m chargeresolve_db.merchants
     run_task "$profile" "Seeding the simulated systems" python -m chargeresolve_processor.seed
+    # Before Umami starts (in the observability task), so it starts on the kept counts.
+    run_analytics_task "$profile" restore "Restoring the site analytics" || exit 1
     # Everything but the worker, so the seeded disputes are recorded before intake runs: it
     # would otherwise start a round on each.
     # shellcheck disable=SC2046
@@ -170,6 +217,7 @@ case "${1:-}" in
     # shellcheck disable=SC2046
     terraform -chdir=env apply -input=false $(env_vars "$profile") -auto-approve >/dev/null
     wait_stable "$profile"
+    analytics_setup "$profile"
     # Five disputes for visitors to try (/try), one per reason code: intake starts their
     # rounds within two minutes (model calls, about $0.25). Not again while they still wait.
     run_task "$profile" "Opening the disputes to try" python -m chargeresolve_processor.open --to-try
@@ -207,6 +255,19 @@ case "${1:-}" in
   down)
     profile="${2:?profile: demo, staging, or production}"
     init env "env/$profile.tfstate"
+    # The site analytics' counts are kept (env/analytics.tf); if they can't be, ask first.
+    if [[ "$(terraform -chdir=env output -json)" != "{}" ]] &&
+      ! run_analytics_task "$profile" export "Exporting the site analytics"; then
+      if [[ "${AUTO_APPROVE:-}" == 1 ]]; then
+        echo "Not destroying $profile: the site analytics' export failed (above)."
+        exit 1
+      fi
+      read -r -p "The site analytics' export failed. Destroy $profile anyway, losing its counts since the last export? Only 'yes' destroys: " answer
+      if [[ "$answer" != yes ]]; then
+        echo "Not destroyed."
+        exit 1
+      fi
+    fi
     # shellcheck disable=SC2046
     terraform -chdir=env destroy -input=false $(env_vars "$profile") ${approve[@]+"${approve[@]}"}
     # What costs money, checked directly (AWS's tag listing lags behind deletions, and deleted
@@ -229,7 +290,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    sed -n '2,15p' "$0"
+    sed -n '2,17p' "$0"
     exit 1
     ;;
 esac

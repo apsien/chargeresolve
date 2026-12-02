@@ -67,7 +67,7 @@ variable "log_retention_days" {
 }
 
 # The environment's own addresses: the console on `domain`, the API on api.<domain>, sign-in
-# on auth.<domain>, all in the shared DNS zone. Empty: CloudFront's own names.
+# on auth.<domain>, site analytics on analytics.<domain>, all in the shared DNS zone. Empty: CloudFront's own names.
 variable "domain" {
   type    = string
   default = ""

@@ -1,4 +1,4 @@
-# The environment's own addresses: a certificate for its three names, validated through
+# The environment's own addresses: a certificate for its four names, validated through
 # the shared zone (infra/terraform/shared), and alias records pointing the names at the
 # CloudFront distributions. Nothing here without a domain.
 
@@ -7,6 +7,9 @@ locals {
     web  = var.domain
     api  = "api.${var.domain}"
     auth = "auth.${var.domain}"
+    # Umami's dashboard (site analytics): it can't be served under a path such as /umami
+    # without its own image, so it has an address of its own.
+    analytics = "analytics.${var.domain}"
   }
 }
 
@@ -19,7 +22,7 @@ resource "aws_acm_certificate" "this" {
   count                     = var.domain != "" ? 1 : 0
   provider                  = aws.us_east_1
   domain_name               = local.names.web
-  subject_alternative_names = concat([local.names.api, local.names.auth], var.redirect_names)
+  subject_alternative_names = concat([local.names.api, local.names.auth, local.names.analytics], var.redirect_names)
   validation_method         = "DNS"
   lifecycle {
     create_before_destroy = true
