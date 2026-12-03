@@ -5,6 +5,14 @@
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 28800,
   "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "supervisor",
+        "description": "Given to the group /roles/supervisor: Keycloak lets only supervisors sign in to Grafana (on AWS)."
+      }
+    ]
+  },
   "groups": [
     {
       "name": "roles",
@@ -13,7 +21,8 @@
           "name": "analyst"
         },
         {
-          "name": "supervisor"
+          "name": "supervisor",
+          "realmRoles": ["supervisor"]
         }
       ]
     },

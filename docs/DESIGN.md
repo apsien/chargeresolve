@@ -1333,7 +1333,7 @@ In Prometheus a counter gains `_total`, and a unit its suffix (`llm_budget_used_
 
 ### 11.3 The dashboards
 
-In Grafana's folder ChargeResolve (`infra/compose/grafana/dashboards`), each panel linking to its services' logs (Loki) and traces (Tempo) over the panel's time range:
+Grafana opens on **ChargeResolve home** (`home.json`, its home page), a list of the dashboards below with what each shows. In Grafana's folder ChargeResolve (`infra/compose/grafana/dashboards`), each panel linking to its services' logs (Loki) and traces (Tempo) over the panel's time range:
 - **Disputes and rounds:** runs awaiting approval and due within 24 hours, expiries, rounds by how they ended, decisions by action and decider, reminders.
 - **Models and cost:** calls by outcome, fallbacks, circuits, time to first token and duration, tokens, cost by merchant and route, budget used.
 - **Systems (MCP):** calls to each MCP server by outcome, failed and refused calls by tool, tools not as reviewed.
@@ -1388,7 +1388,7 @@ ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend l
 - Postgres (RDS, with the simulated systems' databases beside ChargeResolve's) and Redis (ElastiCache, for the gateway), single-zone except in production;
 - an ECS cluster on Fargate (ARM): the gateway, store, processor, carrier, support, API, worker, and console from ECR; Temporal, Keycloak, and Mailpit from their public images; the operations stack (section 11) as one task without Langfuse, its traces in Tempo, with Umami for the site analytics (its data in a `umami` database on the environment's Postgres); the services finding each other by name in a private namespace (Cloud Map);
 - the secrets, generated per environment in Secrets Manager, each service reading only its own;
-- the public addresses: CloudFront in front of one load balancer, which takes traffic only from CloudFront, with one certificate for the environment's names: the console on `<domain>`, the API (and Grafana and Mailpit under it) on `api.<domain>`, sign-in on `auth.<domain>`, Umami's dashboard on `analytics.<domain>`.
+- the public addresses: CloudFront in front of one load balancer, which takes traffic only from CloudFront, with one certificate for the environment's names: the console on `<domain>`, the API (and Grafana and Mailpit under it) on `api.<domain>`, sign-in on `auth.<domain>`, Umami's dashboard on `analytics.<domain>`. Grafana signs in through Keycloak, supervisors only: Keycloak's own sign-in steps for Grafana refuse anyone without the realm role `supervisor` (the group `/roles/supervisor`) with a message and a link to sign out (`secrets.tf`), and Grafana gives a role only to supervisors behind it.
 
 | Environment | Console | Shape |
 |---|---|---|

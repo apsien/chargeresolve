@@ -1,0 +1,37 @@
+{
+  "uid": "home",
+  "title": "ChargeResolve home",
+  "description": "Grafana's home page (GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH): ChargeResolve's dashboards, one click away (DESIGN.md section 11). Untagged, so it doesn't list itself.",
+  "tags": [],
+  "timezone": "browser",
+  "time": { "from": "now-6h", "to": "now" },
+  "schemaVersion": 39,
+  "editable": false,
+  "panels": [
+    {
+      "type": "dashlist",
+      "title": "ChargeResolve's dashboards",
+      "gridPos": { "w": 8, "h": 10, "x": 0, "y": 0 },
+      "options": {
+        "showStarred": false,
+        "showRecentlyViewed": false,
+        "showSearch": true,
+        "showHeadings": false,
+        "includeVars": false,
+        "keepTime": false,
+        "maxItems": 10,
+        "query": "",
+        "tags": ["chargeresolve"]
+      }
+    },
+    {
+      "type": "text",
+      "title": "What each shows",
+      "gridPos": { "w": 16, "h": 10, "x": 8, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "- **Disputes and rounds:** rounds by how they ended, decisions by action and decider, runs awaiting approval and near their deadline, expiries, and reminders.\n- **Models and cost:** the gateway's model calls: outcomes, fallbacks, circuits, latency, tokens, cost, and budgets.\n- **Systems (MCP):** calls to the MCP servers (store, processor, carrier, support, Stripe) by tool and outcome, and tools that differ from their reviewed copy.\n- **Worker:** the worker's activities: failures by activity, rounds refused for a limit, and reminders.\n\nThe traces and logs are under **Explore** (Tempo, Loki), and the alerts under **Alerting**."
+      }
+    }
+  ]
+}

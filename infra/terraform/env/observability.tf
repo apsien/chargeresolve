@@ -133,11 +133,13 @@ module "observability" {
   depends_on_containers      = local.after_config
   sidecars                   = local.observability_sidecars
   environment = {
-    GF_PATHS_PROVISIONING          = "/config/grafana/provisioning"
-    GF_SERVER_ROOT_URL             = "${local.urls.api}/grafana/"
-    GF_SERVER_SERVE_FROM_SUB_PATH  = "true"
-    GF_ANALYTICS_REPORTING_ENABLED = "false"
-    GF_ANALYTICS_CHECK_FOR_UPDATES = "false"
+    GF_PATHS_PROVISIONING = "/config/grafana/provisioning"
+    # Grafana opens on ChargeResolve's home: its dashboards, one click away.
+    GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH = "/config/grafana/dashboards/home.json"
+    GF_SERVER_ROOT_URL                        = "${local.urls.api}/grafana/"
+    GF_SERVER_SERVE_FROM_SUB_PATH             = "true"
+    GF_ANALYTICS_REPORTING_ENABLED            = "false"
+    GF_ANALYTICS_CHECK_FOR_UPDATES            = "false"
     # Viewers may use Explore (traces, logs) and try changes on a dashboard, but save nothing;
     # the provisioned dashboards can't be changed anyway.
     GF_USERS_VIEWERS_CAN_EDIT = "true"
