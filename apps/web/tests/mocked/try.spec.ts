@@ -21,7 +21,7 @@ test("the home page says what ChargeResolve is and leads to the tour, without si
 test("the tour links to this environment's own addresses", async ({ page }) => {
   await page.goto("/try");
 
-  const console = page.getByRole("link", { name: "https://demo.chargeresolve.appliedaieng.com/console" });
+  const console = page.getByRole("link", { name: "https://app.chargeresolve.appliedaieng.com/console" });
   await expect(console).toHaveCount(0); // the demo's address, replaced
   await expect(page.locator('a[href="http://localhost:3150/console"]').first()).toBeVisible();
   await expect(page.locator('a[href="http://localhost:3101/"]').first()).toBeVisible(); // Grafana

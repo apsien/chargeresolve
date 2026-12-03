@@ -1392,9 +1392,9 @@ ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend l
 
 | Environment | Console | Shape |
 |---|---|---|
-| demo | https://demo.chargeresolve.appliedaieng.com | one of each service on Fargate Spot, no NAT gateways |
+| demo | https://app.chargeresolve.appliedaieng.com (https://demo.chargeresolve.appliedaieng.com and https://chargeresolve.appliedaieng.com redirect to it while demo is up) | one of each service on Fargate Spot, no NAT gateways |
 | staging | https://staging.chargeresolve.appliedaieng.com | as demo, on regular Fargate |
-| production | https://chargeresolve.appliedaieng.com | two of each stateless service (up to six on CPU), private subnets, standbys in a second zone |
+| production | https://production.chargeresolve.appliedaieng.com | two of each stateless service (up to six on CPU), private subnets, standbys in a second zone |
 
 **`make aws-up PROFILE=…`** creates or updates an environment: Terraform with every service stopped; one-off tasks on the `migrate` image (the simulated systems' databases, the migrations, the merchants, the seed); the site analytics restored from the last export, if any; every service but the worker; the seeded disputes recorded (`chargeresolve poll`) so intake doesn't start a round on each, and the networks' rules embedded; then the worker, and ChargeResolve's website added in Umami if it isn't there (`infra/analytics_setup.py`). **`make aws-smoke`** checks it through its public addresses (health, a refused request without a token, signing in as `sam` through Keycloak's form, the queue). **`make aws-down`** exports the site analytics to the shared bucket (asking before destroying if that fails), destroys the environment, and checks nothing billable is left. Each environment costs money only while it exists.
 

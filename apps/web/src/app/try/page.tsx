@@ -18,9 +18,9 @@ import { originOf } from "@/lib/console/origin";
 export const metadata = { title: "Try ChargeResolve" };
 
 const GUIDE = path.join(process.cwd(), "..", "..", "docs", "TRY_CHARGERESOLVE.md");
-const DEMO_WEB = "https://demo.chargeresolve.appliedaieng.com";
-const DEMO_GRAFANA = "https://api.demo.chargeresolve.appliedaieng.com/grafana/";
-const DEMO_INBOX = "https://api.demo.chargeresolve.appliedaieng.com/mailpit/";
+const DEMO_WEB = "https://app.chargeresolve.appliedaieng.com";
+const DEMO_GRAFANA = "https://api.app.chargeresolve.appliedaieng.com/grafana/";
+const DEMO_INBOX = "https://api.app.chargeresolve.appliedaieng.com/mailpit/";
 
 const COMPONENTS: Components = {
   h1: ({ children }) => <h1 className="mb-4 text-3xl font-semibold">{children}</h1>,

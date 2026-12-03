@@ -13,4 +13,4 @@ db_instance_class        = "db.t4g.small"
 db_backup_retention_days = 1 # 7 on a paid plan; AWS's free plan allows 1.
 redis_node_type          = "cache.t4g.small"
 log_retention_days       = 30
-domain                   = "chargeresolve.appliedaieng.com"
+domain                   = "production.chargeresolve.appliedaieng.com"

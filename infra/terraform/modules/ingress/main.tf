@@ -25,7 +25,7 @@ variable "targets" {
   }))
 }
 
-# Address (web, api, auth, analytics) -> its name, e.g. api.demo.chargeresolve.appliedaieng.com. Empty: the
+# Address (web, api, auth, analytics) -> its name, e.g. api.app.chargeresolve.appliedaieng.com. Empty: the
 # distributions' own *.cloudfront.net names.
 variable "names" {
   type    = map(string)

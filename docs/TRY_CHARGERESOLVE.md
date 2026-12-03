@@ -12,9 +12,9 @@ For each dispute, ChargeResolve's agents gather that evidence in parallel, decid
 
 | | Address |
 |---|---|
-| The console | [https://demo.chargeresolve.appliedaieng.com/console](https://demo.chargeresolve.appliedaieng.com/console) |
-| Grafana: traces, dashboards, alerts | [https://api.demo.chargeresolve.appliedaieng.com/grafana/](https://api.demo.chargeresolve.appliedaieng.com/grafana/) |
-| The alerts' inbox | [https://api.demo.chargeresolve.appliedaieng.com/mailpit/](https://api.demo.chargeresolve.appliedaieng.com/mailpit/) |
+| The console | [https://app.chargeresolve.appliedaieng.com/console](https://app.chargeresolve.appliedaieng.com/console) |
+| Grafana: traces, dashboards, alerts | [https://api.app.chargeresolve.appliedaieng.com/grafana/](https://api.app.chargeresolve.appliedaieng.com/grafana/) |
+| The alerts' inbox | [https://api.app.chargeresolve.appliedaieng.com/mailpit/](https://api.app.chargeresolve.appliedaieng.com/mailpit/) |
 
 ## How the demo works
 
@@ -32,7 +32,7 @@ Good to know:
 
 ## 1. Sign in and see the queue
 
-Open [the console](https://demo.chargeresolve.appliedaieng.com/console) and sign in as `sam`. Choose **Larkfield Outdoor**: the **Awaiting a decision** list shows the disputes whose response is ready for review, soonest deadline first, each with its reason, amount, time left, and the agents' recommendation. **All** shows every dispute, with its status once it's decided.
+Open [the console](https://app.chargeresolve.appliedaieng.com/console) and sign in as `sam`. Choose **Larkfield Outdoor**: the **Awaiting a decision** list shows the disputes whose response is ready for review, soonest deadline first, each with its reason, amount, time left, and the agents' recommendation. **All** shows every dispute, with its status once it's decided.
 
 ## 2. Review a dispute and approve it
 
@@ -68,11 +68,11 @@ At most a few new disputes can wait at once; decide one to open another.
 
 **Sign out**, and sign in as `alex`. Open the **Dashboard** tab: disputes won and lost, money recovered, decisions by who made them, how long analysts took, and what the model calls cost.
 
-Then open [Grafana](https://api.demo.chargeresolve.appliedaieng.com/grafana/), which signs you in as `alex`. Under **Dashboards**, **ChargeResolve**:
+Then open [Grafana](https://api.app.chargeresolve.appliedaieng.com/grafana/), which signs you in as `alex`. Under **Dashboards**, **ChargeResolve**:
 - **Disputes and rounds:** rounds by how they ended, runs awaiting approval, deadlines near.
 - **Models and cost:** calls by model and route, cost per hour, each budget used.
 - **Systems (MCP):** the agents' calls to the store, processor, carrier, and support desk.
 
 **Explore**, then **Tempo**, shows each round's trace: every agent, tool call, and model call, with its time. An analyst like `sam` can't sign in to Grafana.
 
-The [alerts' inbox](https://api.demo.chargeresolve.appliedaieng.com/mailpit/) (user `mailpit`, its password from your host) holds the alerts' emails, such as a dispute awaiting approval with under 24 hours to its deadline.
+The [alerts' inbox](https://api.app.chargeresolve.appliedaieng.com/mailpit/) (user `mailpit`, its password from your host) holds the alerts' emails, such as a dispute awaiting approval with under 24 hours to its deadline.
