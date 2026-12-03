@@ -69,6 +69,10 @@ locals {
   # and passwords; without the local client that gives tokens for a password (DESIGN.md
   # section 10.8: never part of a deployment).
   local_realm = jsondecode(file("${path.module}/../../compose/keycloak/chargeresolve-realm.json"))
+  # Grafana's sign-in flow (below): a fixed id, for the client's override to name; and the
+  # sign-out its message links to, back to Grafana's sign-in.
+  grafana_flow_id  = "8f6c2d1e-0000-4000-8000-00000000f001"
+  grafana_sign_out = "${local.auth_oidc}/logout?client_id=grafana&post_logout_redirect_uri=${urlencode("${local.urls.api}/grafana/")}"
   realm = merge(local.local_realm, {
     clients = concat([
       for c in local.local_realm.clients : c.clientId != "chargeresolve-console" ? c : merge(c, {
@@ -90,6 +94,8 @@ locals {
         directAccessGrantsEnabled = false
         redirectUris              = ["${module.ingress.urls.api}/grafana/login/generic_oauth"]
         attributes                = { "post.logout.redirect.uris" = "${module.ingress.urls.api}/grafana/*" }
+        # Its own sign-in: only supervisors (below).
+        authenticationFlowBindingOverrides = { browser = local.grafana_flow_id }
         protocolMappers = [{
           name           = "groups"
           protocol       = "openid-connect"
@@ -103,6 +109,61 @@ locals {
           }
         }]
     }])
+    # Grafana's sign-in: the usual one (the existing session, or the form), then anyone
+    # without the realm role `supervisor` (the group /roles/supervisor) is refused with a
+    # message and a link to sign out, rather than Grafana's own "IdP did not return a role
+    # attribute". Grafana's strict role check (observability.tf) stays behind it.
+    authenticationFlows = [
+      {
+        id         = local.grafana_flow_id
+        alias      = "grafana browser"
+        providerId = "basic-flow"
+        topLevel   = true
+        builtIn    = false
+        authenticationExecutions = [
+          { flowAlias = "grafana sign-in", requirement = "REQUIRED", priority = 10, authenticatorFlow = true, userSetupAllowed = false },
+          { flowAlias = "grafana supervisors only", requirement = "CONDITIONAL", priority = 20, authenticatorFlow = true, userSetupAllowed = false },
+        ]
+      },
+      {
+        alias      = "grafana sign-in"
+        providerId = "basic-flow"
+        topLevel   = false
+        builtIn    = false
+        authenticationExecutions = [
+          { authenticator = "auth-cookie", requirement = "ALTERNATIVE", priority = 10, authenticatorFlow = false, userSetupAllowed = false },
+          { flowAlias = "grafana forms", requirement = "ALTERNATIVE", priority = 20, authenticatorFlow = true, userSetupAllowed = false },
+        ]
+      },
+      {
+        alias      = "grafana forms"
+        providerId = "basic-flow"
+        topLevel   = false
+        builtIn    = false
+        authenticationExecutions = [
+          { authenticator = "auth-username-password-form", requirement = "REQUIRED", priority = 10, authenticatorFlow = false, userSetupAllowed = false },
+        ]
+      },
+      {
+        alias      = "grafana supervisors only"
+        providerId = "basic-flow"
+        topLevel   = false
+        builtIn    = false
+        authenticationExecutions = [
+          { authenticator = "conditional-user-role", authenticatorConfig = "not a supervisor", requirement = "REQUIRED", priority = 10, authenticatorFlow = false, userSetupAllowed = false },
+          { authenticator = "deny-access-authenticator", authenticatorConfig = "grafana is for supervisors", requirement = "REQUIRED", priority = 20, authenticatorFlow = false, userSetupAllowed = false },
+        ]
+      },
+    ]
+    authenticatorConfig = [
+      { alias = "not a supervisor", config = { condUserRole = "supervisor", negate = "true" } },
+      {
+        alias = "grafana is for supervisors"
+        config = {
+          denyErrorMessage = "Grafana is for supervisors, and you're signed in as an analyst. <a href=\"${local.grafana_sign_out}\">Sign out</a>, then sign in as a supervisor (in the demo, alex)."
+        }
+      },
+    ]
     users = [
       for u in local.local_realm.users : merge(u, {
         credentials = [{ type = "password", value = random_password.demo_users.result, temporary = false }]
