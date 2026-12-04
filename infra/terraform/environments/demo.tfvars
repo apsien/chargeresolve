@@ -15,3 +15,4 @@ redis_node_type          = "cache.t4g.micro"
 log_retention_days       = 3
 domain                   = "app.chargeresolve.appliedaieng.com"
 redirect_names           = ["demo.chargeresolve.appliedaieng.com", "chargeresolve.appliedaieng.com"]
+public_password          = "try-chargeresolve" # published on the tour: the users' and the inbox's

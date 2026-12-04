@@ -30,6 +30,8 @@ export default defineConfig({
         CONSOLE_SESSION_SECRET: "test-session-secret-0123456789abcdef",
         CHARGERESOLVE_ANALYTICS_WEBSITE_ID: "test-website",
         CHARGERESOLVE_ANALYTICS_URL: `${MOCK_API}/umami`,
+        // As on the demo, so the tour shows it (tests/mocked/try.spec.ts).
+        CHARGERESOLVE_PUBLIC_PASSWORD: "test-public-password",
       },
     },
   ],
