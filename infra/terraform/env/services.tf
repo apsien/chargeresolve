@@ -295,17 +295,21 @@ module "web" {
   port             = 3100
   desired_count    = var.running ? var.replicas : 0
   target_group_arn = module.ingress.target_group_arns.web
-  environment = {
-    CHARGERESOLVE_API_URL = "http://api.${local.namespace}:8107"
-    # The tour's links (/try): Grafana and the alerts' inbox, at the API's public address.
-    CHARGERESOLVE_GRAFANA_URL = "${local.urls.api}/grafana/"
-    CHARGERESOLVE_INBOX_URL   = "${local.urls.api}/mailpit/"
-    # Site analytics: the home page's and the tour's visits, to Umami in the observability task.
-    CHARGERESOLVE_ANALYTICS_WEBSITE_ID = local.analytics_website_id
-    CHARGERESOLVE_ANALYTICS_URL        = "http://${local.host.observability}:${local.umami_port}"
-    CONSOLE_OIDC_ISSUER                = "${local.urls.auth}/realms/chargeresolve"
-    CONSOLE_OIDC_CLIENT_ID             = "chargeresolve-console"
-  }
+  environment = merge(
+    {
+      CHARGERESOLVE_API_URL = "http://api.${local.namespace}:8107"
+      # The tour's links (/try): Grafana and the alerts' inbox, at the API's public address.
+      CHARGERESOLVE_GRAFANA_URL = "${local.urls.api}/grafana/"
+      CHARGERESOLVE_INBOX_URL   = "${local.urls.api}/mailpit/"
+      # Site analytics: the home page's and the tour's visits, to Umami in the observability task.
+      CHARGERESOLVE_ANALYTICS_WEBSITE_ID = local.analytics_website_id
+      CHARGERESOLVE_ANALYTICS_URL        = "http://${local.host.observability}:${local.umami_port}"
+      CONSOLE_OIDC_ISSUER                = "${local.urls.auth}/realms/chargeresolve"
+      CONSOLE_OIDC_CLIENT_ID             = "chargeresolve-console"
+    },
+    # The demo's published password, shown on the tour.
+    var.public_password != "" ? { CHARGERESOLVE_PUBLIC_PASSWORD = var.public_password } : {},
+  )
   secrets = {
     CONSOLE_SESSION_SECRET     = "${local.secret_ref.console}:session_secret::"
     CONSOLE_OIDC_CLIENT_SECRET = "${local.secret_ref.console}:client_secret::"

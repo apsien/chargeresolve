@@ -2,7 +2,8 @@
 // site. The guide is written with the demo's addresses; they're replaced with this
 // environment's own (the console's, Grafana's, and the alerts' inbox's), so staging,
 // production, and a local run link to themselves. Read at request time: the image carries the
-// file (infra/docker/web.Dockerfile). Public: no sign-in.
+// file (infra/docker/web.Dockerfile). On the demo, it shows the published password in place of
+// asking the host (lib/public-password.ts). Public: no sign-in.
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,7 @@ import remarkGfm from "remark-gfm";
 
 import { Analytics } from "@/components/analytics";
 import { originOf } from "@/lib/console/origin";
+import { publicPassword, withPublicPassword } from "@/lib/public-password";
 
 export const metadata = { title: "Try ChargeResolve" };
 
@@ -51,10 +53,13 @@ export default async function TryChargeResolve() {
   const web = originOf(await headers(), "http://localhost:3100");
   const grafana = process.env.CHARGERESOLVE_GRAFANA_URL ?? "http://localhost:3101/";
   const inbox = process.env.CHARGERESOLVE_INBOX_URL ?? "http://localhost:8125/";
-  const guide = (await readFile(GUIDE, "utf8"))
-    .replaceAll(DEMO_GRAFANA, grafana)
-    .replaceAll(DEMO_INBOX, inbox)
-    .replaceAll(DEMO_WEB, web);
+  const guide = withPublicPassword(
+    (await readFile(GUIDE, "utf8"))
+      .replaceAll(DEMO_GRAFANA, grafana)
+      .replaceAll(DEMO_INBOX, inbox)
+      .replaceAll(DEMO_WEB, web),
+    publicPassword(),
+  );
   return (
     <main className="mx-auto max-w-3xl px-4 py-12">
       <p className="mb-6 text-sm">

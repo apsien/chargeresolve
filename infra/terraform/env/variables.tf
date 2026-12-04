@@ -90,6 +90,18 @@ variable "bedrock_region" {
   description = "Empty: the gateway skips its Bedrock fallbacks (until the account may call Bedrock)."
 }
 
+# A password published on the demo: the users' (sam, alex, kim) and the alerts' inbox's, shown
+# on the tour. Empty: all random.
+variable "public_password" {
+  type    = string
+  default = ""
+
+  validation {
+    condition     = var.public_password == "" || var.environment == "demo"
+    error_message = "public_password is published, so it's allowed only on the demo."
+  }
+}
+
 # The merchant the environment runs: its systems are the simulated ones (the Stripe merchant
 # isn't deployed: it needs Stripe's test keys).
 variable "merchant" {

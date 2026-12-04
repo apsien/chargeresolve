@@ -70,6 +70,10 @@ locals {
   # section 10.8: never part of a deployment). The users' fixed IDs keep Grafana's link to them
   # when Keycloak restarts and re-imports it.
   local_realm = jsondecode(file("${path.module}/../../compose/keycloak/chargeresolve-realm.json"))
+  # The users' and the inbox's passwords: published on the demo (public_password), random
+  # elsewhere.
+  users_password   = var.public_password != "" ? var.public_password : random_password.demo_users.result
+  mailpit_password = var.public_password != "" ? var.public_password : random_password.mailpit.result
   # Grafana's sign-in flow (below): a fixed id, for the client's override to name; and the
   # sign-out its message links to, back to Grafana's sign-in.
   grafana_flow_id  = "8f6c2d1e-0000-4000-8000-00000000f001"
@@ -167,7 +171,7 @@ locals {
     ]
     users = [
       for u in local.local_realm.users : merge(u, {
-        credentials = [{ type = "password", value = random_password.demo_users.result, temporary = false }]
+        credentials = [{ type = "password", value = local.users_password, temporary = false }]
       })
     ]
   })
@@ -201,8 +205,8 @@ locals {
       admin_password = random_password.keycloak_admin.result
       realm          = jsonencode(local.realm)
     }
-    demo-users = { password = random_password.demo_users.result }
-    mailpit    = { ui_auth = "mailpit:${random_password.mailpit.result}" }
+    demo-users = { password = local.users_password }
+    mailpit    = { ui_auth = "mailpit:${local.mailpit_password}" }
     grafana = {
       admin_password = random_password.grafana_admin.result
       client_secret  = random_password.grafana_client.result

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { CONSOLE_PHRASE, INBOX_PHRASE, withPublicPassword } from "../../src/lib/public-password";
 import { signIn } from "./sign-in";
 
 // The demo's public pages (the home page and the tour) and the queue's sample disputes, against
@@ -36,6 +37,25 @@ test("the tour's sign-ins are the demo's: sam and alex, not the Stripe merchant'
   await expect(signIns.getByRole("cell", { name: "sam", exact: true })).toBeVisible();
   await expect(signIns.getByRole("cell", { name: "alex", exact: true })).toBeVisible();
   await expect(page.getByText("kim", { exact: true })).toHaveCount(0);
+});
+
+test("the tour shows the published password in place of asking the host", async ({ page }) => {
+  await page.goto("/try");
+
+  // The test server's, as on the demo (playwright.config.ts).
+  await expect(page.getByText("each signing in with the password test-public-password")).toBeVisible();
+  await expect(page.getByText("user mailpit, the password test-public-password")).toBeVisible();
+  await expect(page.getByText("from your host")).toHaveCount(0);
+});
+
+test("without a published password, the tour asks the host", () => {
+  const guide = `Sign in with ${CONSOLE_PHRASE}; the inbox with ${INBOX_PHRASE}; any other password from your host.`;
+
+  expect(withPublicPassword(guide, undefined)).toBe(guide);
+  expect(withPublicPassword(guide, "")).toBe(guide);
+  expect(withPublicPassword(guide, "try-it")).toBe(
+    "Sign in with the password `try-it`; the inbox with the password `try-it`; any other password from your host.",
+  );
 });
 
 test("an analyst opens sample disputes, up to the limit", async ({ page }) => {

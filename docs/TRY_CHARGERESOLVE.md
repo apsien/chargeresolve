@@ -18,7 +18,7 @@ For each dispute, ChargeResolve's agents gather that evidence in parallel, decid
 
 ## How the demo works
 
-You act as the store's staff in the console. The demo has two made-up staff members, each signing in with the same password, which you get from your host of the demo:
+You act as the store's staff in the console. The demo has two made-up staff members, each signing in with the console password from your host:
 
 | Sign-in | Role | Can |
 |---|---|---|
@@ -26,7 +26,7 @@ You act as the store's staff in the console. The demo has two made-up staff memb
 | `alex` | Supervisor, Larkfield Outdoor | The same, and see the dashboard and Grafana |
 
 Good to know:
-- The password changes each time the demo is set up, and the demo's data is reset then, so anything you change is temporary. The demo isn't always running; if the addresses don't load, ask your host to start it.
+- The demo's data is reset each time it's set up, so anything you change is temporary. The demo isn't always running; if the addresses don't load, ask your host to start it.
 - When the demo starts, five new disputes are opened, one per reason code, and the agents take them on at once: within about five minutes, four of them wait for an analyst's decision, and the store's policy submits the fifth on its own.
 - The console's pages refresh every 30 seconds; reload a page to see a change sooner.
 
@@ -75,4 +75,4 @@ Then open [Grafana](https://api.app.chargeresolve.appliedaieng.com/grafana/), wh
 
 **Explore**, then **Tempo**, shows each round's trace: every agent, tool call, and model call, with its time. Grafana is for supervisors: signed in as an analyst like `sam`, you're told so, with a link to sign out and sign in as `alex`.
 
-The [alerts' inbox](https://api.app.chargeresolve.appliedaieng.com/mailpit/) (user `mailpit`, its password from your host) holds the alerts' emails, such as a dispute awaiting approval with under 24 hours to its deadline.
+The [alerts' inbox](https://api.app.chargeresolve.appliedaieng.com/mailpit/) (user `mailpit`, the inbox password from your host) holds the alerts' emails, such as a dispute awaiting approval with under 24 hours to its deadline.
