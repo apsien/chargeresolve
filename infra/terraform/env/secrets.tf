@@ -67,7 +67,8 @@ locals {
   store        = yamldecode(file("${path.module}/../../../config/merchants/${var.merchant}/merchant.yaml")).store # its store name
   # The local realm (users, groups, the console's client), with this environment's addresses
   # and passwords; without the local client that gives tokens for a password (DESIGN.md
-  # section 10.8: never part of a deployment).
+  # section 10.8: never part of a deployment). The users' fixed IDs keep Grafana's link to them
+  # when Keycloak restarts and re-imports it.
   local_realm = jsondecode(file("${path.module}/../../compose/keycloak/chargeresolve-realm.json"))
   # Grafana's sign-in flow (below): a fixed id, for the client's override to name; and the
   # sign-out its message links to, back to Grafana's sign-in.

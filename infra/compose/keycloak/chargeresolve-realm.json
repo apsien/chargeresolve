@@ -121,6 +121,7 @@
   ],
   "users": [
     {
+      "id": "8b76bd96-8e2d-406f-bd36-04dd975873e7",
       "username": "sam",
       "firstName": "Sam",
       "lastName": "Rivera",
@@ -141,6 +142,7 @@
       ]
     },
     {
+      "id": "3033ae21-2c5a-4224-9d5a-ab031fda00ef",
       "username": "alex",
       "firstName": "Alex",
       "lastName": "Morgan",
@@ -161,6 +163,7 @@
       ]
     },
     {
+      "id": "78ffdd84-bb83-4bb2-8ee1-666ea4ac9be0",
       "username": "kim",
       "firstName": "Kim",
       "lastName": "Lee",
