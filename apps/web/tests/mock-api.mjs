@@ -1,7 +1,10 @@
 // Stand-in for the mocked tests, called by the Next.js server (so not interceptable in the
 // browser):
 // - /oidc/*: an identity provider for the console's sign-in, whose sign-in page asks only
-//   for a user name;
+//   for a user name; like Keycloak, a sign-in session (a cookie on /oidc) signs in again
+//   without the form, until /oidc/logout. `robin`'s tokens last 31 seconds (so the console
+//   renews them at once), and POST /oidc/end-session?user=<name> refuses to renew theirs,
+//   as Keycloak does once that user's session has ended elsewhere.
 // - the console's API (apps/api) for the users below: /me, a merchant's disputes, one
 //   dispute, decisions, and the dashboard.
 // - sample disputes: opened in turn (dp_0101, dp_0102, ...), refused after the third, as the
@@ -24,8 +27,11 @@ const USERS = {
   alex: { username: "alex", name: "Alex Morgan", role: "supervisor", merchants: [OUTDOOR, STRIPE] },
   kim: { username: "kim", name: "Kim Lee", role: "analyst", merchants: [STRIPE] },
   nobody: { username: "nobody", name: "No Role", role: null, merchants: [OUTDOOR] },
+  robin: { username: "robin", name: "Robin Hale", role: "analyst", merchants: [OUTDOOR] },
 };
 const codes = new Map(); // code -> { user, challenge, redirectUri }
+const SSO = "mock_oidc_session"; // the sign-in session's cookie, on /oidc
+const ended = new Set(); // users whose tokens aren't renewed: their session ended elsewhere
 const HOUR = 3600 * 1000;
 
 // The disputes. `hours` is the time left; a closed one has none.
@@ -175,6 +181,11 @@ async function oidc(request, response, url) {
   }
   if (path === "/auth") {
     const q = url.searchParams;
+    const session = (request.headers.cookie ?? "").match(new RegExp(`${SSO}=(\\w+)`))?.[1];
+    if (session) {
+      // Signed in already: straight back, as Keycloak does.
+      return redirectWithCode(response, session, q.get("code_challenge"), q.get("redirect_uri"), q.get("state"));
+    }
     response.writeHead(200, { "Content-Type": "text/html" }).end(
       `<form method="post" action="/oidc/login">
          <label>User name <input id="username" name="username"></label>
@@ -188,12 +199,13 @@ async function oidc(request, response, url) {
   }
   if (path === "/login") {
     const f = new URLSearchParams(await read(request));
-    const code = crypto.randomUUID();
-    codes.set(code, { user: f.get("username"), challenge: f.get("challenge"), redirectUri: f.get("redirect_uri") });
-    const back = new URL(f.get("redirect_uri"));
-    back.search = new URLSearchParams({ code, state: f.get("state") }).toString();
-    response.writeHead(302, { Location: back.href }).end();
-    return;
+    ended.delete(f.get("username"));
+    response.setHeader("Set-Cookie", `${SSO}=${f.get("username")}; Path=/oidc; HttpOnly`);
+    return redirectWithCode(response, f.get("username"), f.get("challenge"), f.get("redirect_uri"), f.get("state"));
+  }
+  if (path === "/end-session" && request.method === "POST") {
+    ended.add(url.searchParams.get("user"));
+    return json(response, 200, { ended: url.searchParams.get("user") });
   }
   if (path === "/token") {
     const f = new URLSearchParams(await read(request));
@@ -209,19 +221,29 @@ async function oidc(request, response, url) {
       user = login.user;
     } else {
       user = (f.get("refresh_token") ?? "").replace(/^refresh-/, "");
+      if (ended.has(user)) return json(response, 400, { error: "invalid_grant", error_description: "Session not active" });
     }
     return json(response, 200, {
       access_token: `token-${user}`,
       refresh_token: `refresh-${user}`,
       id_token: `id-${user}`,
-      expires_in: 300,
+      expires_in: user === "robin" ? 31 : 300,
     });
   }
   if (path === "/logout") {
+    response.setHeader("Set-Cookie", `${SSO}=; Path=/oidc; Max-Age=0`);
     response.writeHead(302, { Location: url.searchParams.get("post_logout_redirect_uri") }).end();
     return;
   }
   response.writeHead(404).end();
+}
+
+function redirectWithCode(response, user, challenge, redirectUri, state) {
+  const code = crypto.randomUUID();
+  codes.set(code, { user, challenge, redirectUri });
+  const back = new URL(redirectUri);
+  back.search = new URLSearchParams({ code, state }).toString();
+  response.writeHead(302, { Location: back.href }).end();
 }
 
 async function api(request, response, url) {

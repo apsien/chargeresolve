@@ -7,20 +7,22 @@ import { publicOrigin } from "@/lib/console/origin";
 import {
   COOKIE_OPTIONS,
   ID_COOKIE,
-  LOGIN_COOKIE,
   type Login,
   SESSION_COOKIE,
   SESSION_MAX_AGE,
+  loginCookie,
   seal,
   unseal,
 } from "@/lib/console/session";
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const login = unseal<Login>(request.cookies.get(LOGIN_COOKIE)?.value);
+  // This sign-in's own cookie, by the state it went out with.
+  const cookie = loginCookie(params.get("state"));
+  const login = cookie ? unseal<Login>(request.cookies.get(cookie)?.value) : null;
   const code = params.get("code");
   const failed = new URL("/auth/failed", publicOrigin(request));
-  if (!login || !code || params.get("state") !== login.state) {
+  if (!cookie || !login || !code || params.get("state") !== login.state) {
     return NextResponse.redirect(failed);
   }
   let signedIn;
@@ -36,6 +38,6 @@ export async function GET(request: NextRequest) {
   if (signedIn.idToken) {
     response.cookies.set(ID_COOKIE, seal(signedIn.idToken), options);
   }
-  response.cookies.delete(LOGIN_COOKIE);
+  response.cookies.delete(cookie);
   return response;
 }
