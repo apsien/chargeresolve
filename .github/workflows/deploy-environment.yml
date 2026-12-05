@@ -41,7 +41,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
       - uses: ./.github/actions/aws-credentials
         with:
-          role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chargeresolve-github-deploy
+          role-arn: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/chargeresolve-github-deploy
           region: ${{ env.AWS_REGION }}
           duration-seconds: "7200"
       - name: The images exist
