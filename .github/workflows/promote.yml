@@ -40,3 +40,4 @@ jobs:
     with:
       environment: production
       tag: ${{ needs.tag.outputs.value }}
+    secrets: inherit  # AWS_ACCOUNT_ID

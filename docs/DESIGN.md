@@ -1410,7 +1410,7 @@ Staging and production are deployed by GitHub workflows, each started by hand (A
 - **Rolling back** is deploying an earlier commit: Deploy to staging with it, then Promote.
 - **Destroy** (`destroy.yml`): takes staging or production down and checks nothing billable is left, as `make aws-down`.
 
-The deploys and Destroy share one concurrency group, so only one changes AWS at a time. Each downloads Terraform from HashiCorp and checks its checksum. They need the repository variable `AWS_ACCOUNT_ID` and the two GitHub environments, which have no protection rules (required reviewers need a paid plan for a private repository).
+The deploys and Destroy share one concurrency group, so only one changes AWS at a time. Each downloads Terraform from HashiCorp and checks its checksum. They need the repository secret `AWS_ACCOUNT_ID` (a secret, not a variable, so every log shows it masked) and the two GitHub environments, which have no protection rules (required reviewers need a paid plan for a private repository).
 
 Alerts reach each environment's Mailpit inbox (section 11), production's included: there is no pager; a real receiver (email through SES, Slack) is a change to Alertmanager's configuration.
 

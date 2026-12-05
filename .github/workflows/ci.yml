@@ -109,9 +109,9 @@ jobs:
         image: [gateway, store, processor, carrier, support, stripe, api, worker, migrate, web, observability]
     env:
       DOCKERFILE: ${{ matrix.image == 'web' && 'infra/docker/web.Dockerfile' || matrix.image == 'observability' && 'infra/docker/observability.Dockerfile' || 'infra/docker/python.Dockerfile' }}
-      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != '' }}
+      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.AWS_ACCOUNT_ID != '' }}
       AWS_REGION: us-east-2
-      REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-2.amazonaws.com
+      REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-2.amazonaws.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - id: version
@@ -156,7 +156,7 @@ jobs:
       - if: env.PUSH == 'true'
         uses: ./.github/actions/aws-credentials
         with:
-          role-arn: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chargeresolve-github-push
+          role-arn: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/chargeresolve-github-push
           region: ${{ env.AWS_REGION }}
       # ECR's tags can't be overwritten: a re-run of the same commit pushes nothing.
       - id: pushed

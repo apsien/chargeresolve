@@ -3,7 +3,8 @@
 # Started by hand: environments are created on demand (make aws-up does the same locally), so
 # the first run creates staging and later runs update it; the Destroy workflow takes it down.
 # Rolling back is running this with an earlier commit, then Promote.
-# Needs the repository variable AWS_ACCOUNT_ID and the deploy role (infra/terraform/shared).
+# Needs the repository secret AWS_ACCOUNT_ID (a secret, so logs show it masked) and the deploy
+# role (infra/terraform/shared).
 name: Deploy to staging
 
 on:
@@ -41,3 +42,4 @@ jobs:
     with:
       environment: staging
       tag: ${{ needs.tag.outputs.value }}
+    secrets: inherit  # AWS_ACCOUNT_ID
