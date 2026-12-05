@@ -1381,7 +1381,7 @@ Third-party actions are pinned to a full commit, each release at least two weeks
 
 ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend limit, and IAM), in `us-east-2`, managed by Terraform (`infra/terraform`) with its state in the account's bucket `chargeresolve-tfstate-<account>`.
 
-**Shared** (`infra/terraform/shared`, applied once; outlives the environments): an ECR repository per image (tags immutable, so a commit's tag always means the same image; the last 10 kept), the DNS zone `chargeresolve.appliedaieng.com` (delegated from the domain's registrar by four NS records), the secret holding the model API keys (filled from `.env` by `make aws-api-keys`, never through Terraform's state), GitHub's OIDC provider with two roles, trusting only ChargeResolve's repository: pushing images (runs on main) and deploying (the staging and production GitHub environments); and for the site analytics (section 12.5), the bucket `chargeresolve-exports-<account>` that keeps each environment's counts between `aws-down` and `aws-up` (90 days after the last export), and the secret with Umami's admin password and signing secret.
+**Shared** (`infra/terraform/shared`, applied once; outlives the environments): an ECR repository per image (tags immutable, so a commit's tag always means the same image; the last 10 kept), the DNS zone `chargeresolve.appliedaieng.com` (delegated from the domain's registrar by four NS records), the secret holding the model API keys (filled from `.env` by `make aws-api-keys`, never through Terraform's state), GitHub's OIDC provider with two roles, trusting only ChargeResolve's repository: pushing images (runs on main) and deploying (the staging and production GitHub environments); and for the site analytics (section 12.5), the bucket `chargeresolve-exports-<account>` that keeps each environment's counts between `aws-down` and `aws-up` (90 days after the last export), and the secret with Umami's admin password and signing secret. The project page at the zone's own name, `chargeresolve.appliedaieng.com`, is GitHub Pages (`site/`, published by `.github/workflows/pages.yml`): the shared root holds its A, AAAA, and domain-verification records, so it stays up whether or not an environment is.
 
 **An environment** (`infra/terraform/env`, one per profile in `infra/terraform/environments`):
 - the network (public subnets; private ones behind NAT gateways in production);
@@ -1392,7 +1392,7 @@ ChargeResolve has its own AWS project (`chargeresolve`: its own account, spend l
 
 | Environment | Console | Shape |
 |---|---|---|
-| demo | https://app.chargeresolve.appliedaieng.com (https://demo.chargeresolve.appliedaieng.com and https://chargeresolve.appliedaieng.com redirect to it while demo is up) | one of each service on Fargate Spot, no NAT gateways |
+| demo | https://app.chargeresolve.appliedaieng.com (https://demo.chargeresolve.appliedaieng.com redirects to it while demo is up) | one of each service on Fargate Spot, no NAT gateways |
 | staging | https://staging.chargeresolve.appliedaieng.com | as demo, on regular Fargate |
 | production | https://production.chargeresolve.appliedaieng.com | two of each stateless service (up to six on CPU), private subnets, standbys in a second zone |
 
