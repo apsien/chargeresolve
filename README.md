@@ -1,5 +1,7 @@
 # ChargeResolve
 
+**https://chargeresolve.appliedaieng.com**: the project page, with the video walkthrough and the live demo.
+
 ChargeResolve answers card disputes (chargebacks) for online merchants. For each dispute, a team of AI agents gathers the evidence from the merchant's store, support desk, shipping carrier, and payment processor; the system decides whether to fight or accept; a writer drafts the response to the card issuer, a reviewer checks every claim against its source; and once one of the merchant's analysts approves, the response is submitted. Each dispute runs as a durable workflow for its whole lifetime, from the day it's opened until the issuer decides, which can take weeks.
 
 It is built end to end: multiple agents orchestrated with LangGraph, tools served over MCP, retrieval (RAG) of the card networks' rules, a model gateway with budgets and fallback, durable workflows on Temporal, a review console with sign-in, evals with a judge model and a gate in CI, full observability, and deployment to AWS with Terraform and GitHub Actions.

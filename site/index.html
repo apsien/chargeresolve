@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChargeResolve</title>
+<meta name="description" content="AI agents that answer card disputes for online stores.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2.5 4.5 7v8.2c0 7 4.9 12.6 11.5 14.3 6.6-1.7 11.5-7.3 11.5-14.3V7z' fill='%2310b981'/%3E%3Cpath d='m10.5 16.2 3.8 3.8 7.4-7.6' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #ffffff; --text: #111418; --muted: #5b6573; --card: #f6f8fa; --line: #e3e7ec;
+    --accent: #10b981; --button: #111418; --button-text: #ffffff; --github: #1f6feb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116; --text: #e6e8eb; --muted: #9aa4b1; --card: #161b22; --line: #2a313b;
+      --button: #e6e8eb; --button-text: #0e1116;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 56px 16px 72px; }
+  header { text-align: center; margin-bottom: 56px; }
+  .mark { width: 64px; height: 64px; }
+  h1 { font-size: 40px; line-height: 1.15; margin: 14px 0 8px; letter-spacing: -0.01em; }
+  .tagline { font-size: 20px; color: var(--muted); margin: 0 0 26px; }
+  h2 { font-size: 22px; margin: 0 0 14px; }
+  section { margin-bottom: 48px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .card h3 { font-size: 17px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .store { border-top: 4px solid var(--accent); max-width: 420px; }
+  p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  a { color: inherit; }
+  .button { display: inline-block; text-decoration: none; font-weight: 600; padding: 11px 22px; border-radius: 8px; background: var(--button); color: var(--button-text); }
+  .button.github { background: var(--github); color: #ffffff; }
+  code { font: 15px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  @media (max-width: 640px) {
+    .cards { grid-template-columns: 1fr; }
+    h1 { font-size: 32px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 4.5 7v8.2c0 7 4.9 12.6 11.5 14.3 6.6-1.7 11.5-7.3 11.5-14.3V7z" fill="#10b981"/><path d="m10.5 16.2 3.8 3.8 7.4-7.6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>ChargeResolve</h1>
+    <p class="tagline">AI agents that answer card disputes for online stores</p>
+    <a class="button" href="https://youtu.be/Xywpg1c3tq4" target="_blank" rel="noreferrer">Video Walkthrough</a>
+  </header>
+
+  <section>
+    <h2>What it does</h2>
+    <div class="cards">
+      <div class="card">
+        <h3>Gathers the evidence</h3>
+        <p>From the store's orders, its support conversations, the carrier's tracking, and the payment's records, through MCP servers.</p>
+      </div>
+      <div class="card">
+        <h3>Fights or accepts, and drafts</h3>
+        <p>Decided by the card networks' rules. A writer drafts the response to the bank, and a reviewer checks every claim against its source.</p>
+      </div>
+      <div class="card">
+        <h3>A person approves</h3>
+        <p>The store's analysts review and approve each response in a console. Each dispute runs as a durable workflow until the bank decides, which can take weeks.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The demo store</h2>
+    <p class="muted">Its orders, customers, and systems are simulated; the agents are real.</p>
+    <div class="card store">
+      <h3>Larkfield Outdoor</h3>
+      <p>A made-up store for outdoor gear: tents, packs, and clothing.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>For the store's analysts</h2>
+    <p><a href="https://app.chargeresolve.appliedaieng.com/console" target="_blank" rel="noreferrer">The console</a></p>
+    <p>Sign in as <code>sam</code> (analyst) or <code>alex</code> (supervisor) with the password <code>try-chargeresolve</code>.</p>
+  </section>
+
+  <section>
+    <a class="button" href="https://app.chargeresolve.appliedaieng.com/try" target="_blank" rel="noreferrer">Take the tour</a>
+  </section>
+
+  <section>
+    <h2>GitHub</h2>
+    <a class="button github" href="https://github.com/apsien/chargeresolve" target="_blank" rel="noreferrer">GitHub ChargeResolve</a>
+  </section>
+</main>
+</body>
+</html>
